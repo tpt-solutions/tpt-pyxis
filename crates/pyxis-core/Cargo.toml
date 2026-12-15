@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+readme = "README.md"
+keywords = ["gnss", "nmea", "ubx", "geodesy", "telemetry"]
+categories = ["science::geo", "no-std", "parser-implementations"]
 publish = false
 
 [features]
@@ -12,7 +15,7 @@ default = []
 # Ed25519 signing and verification of UTP payloads (adds ed25519-dalek).
 sign = ["dep:ed25519-dalek"]
 # C ABI for the mobile SDK (see mobile/include/pyxis.h).
-ffi = []
+ffi = ["sign"]
 
 [dependencies]
 libm = "0.2"

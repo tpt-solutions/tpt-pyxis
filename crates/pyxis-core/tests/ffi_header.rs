@@ -4,7 +4,7 @@
 //! Compares function names, the ABI version, and the PyxisSample field order and types.
 #![cfg(feature = "ffi")]
 
-use pyxis_core::ffi::{pyxis_abi_version, pyxis_check_sample, pyxis_check_transition, PyxisSample};
+use pyxis_core::ffi::{pyxis_abi_version, pyxis_check_sample, pyxis_check_transition, PyxisSample, PyxisUtp};
 use std::path::PathBuf;
 
 fn read(rel: &str) -> String {
@@ -49,8 +49,8 @@ fn rust_exports(src: &str) -> Vec<String> {
     out
 }
 
-fn header_struct_fields(header: &str) -> Vec<(String, String)> {
-    let start = header.find("typedef struct PyxisSample {").unwrap();
+fn header_struct_fields(header: &str, struct_name: &str) -> Vec<(String, String)> {
+    let start = header.find(&format!("typedef struct {struct_name} {{")).unwrap();
     let body = &header[start..];
     let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
     body.lines()
@@ -58,8 +58,12 @@ fn header_struct_fields(header: &str) -> Vec<(String, String)> {
         .map(|l| {
             let decl = l.split("/*").next().unwrap().trim().trim_end_matches(';');
             let mut it = decl.rsplitn(2, ' ');
-            let name = it.next().unwrap().to_string();
+            let raw_name = it.next().unwrap();
             let ty = it.next().unwrap().to_string();
+            // "const char *device_id": the star belongs to the type, not the name.
+            let stars = raw_name.len() - raw_name.trim_start_matches('*').len();
+            let name = raw_name.trim_start_matches('*').to_string();
+            let ty = if stars > 0 { format!("{ty} {}", "*".repeat(stars)) } else { ty };
             (ty, name)
         })
         .collect()
@@ -80,7 +84,7 @@ fn header_declares_exactly_the_exported_functions() {
 #[test]
 fn header_struct_matches_rust_layout() {
     let header = read("mobile/include/pyxis.h");
-    let fields = header_struct_fields(&header);
+    let fields = header_struct_fields(&header, "PyxisSample");
     let expected = [
         ("int64_t", "timestamp_ms"),
         ("double", "lat"),
@@ -103,8 +107,8 @@ fn header_struct_matches_rust_layout() {
 #[test]
 fn header_abi_version_matches() {
     let header = read("mobile/include/pyxis.h");
-    assert!(header.contains("ABI version 1"));
-    assert_eq!(pyxis_abi_version(), 1);
+    assert!(header.contains("ABI version 3"));
+    assert_eq!(pyxis_abi_version(), 3);
 }
 
 #[test]
@@ -125,4 +129,30 @@ fn exported_functions_behave_across_the_boundary() {
         assert_eq!(pyxis_check_transition(std::ptr::null(), &ok), 0);
         assert_eq!(pyxis_check_transition(&ok, std::ptr::null()), -1);
     }
+}
+
+#[test]
+fn header_utp_struct_matches_rust_layout() {
+    let header = read("mobile/include/pyxis.h");
+    let fields = header_struct_fields(&header, "PyxisUtp");
+    let expected = [
+        ("const char *", "device_id"),
+        ("int32_t", "device_type"),
+        ("int64_t", "timestamp_utc"),
+        ("double", "lat"),
+        ("double", "lon"),
+        ("double", "alt_m"),
+        ("double", "hdop"),
+        ("double", "speed_ms"),
+        ("double", "heading_deg"),
+        ("double", "accel_ms2"),
+        ("int32_t", "qf_lra_passed"),
+        ("double", "spoofing_risk_score"),
+    ];
+    assert_eq!(fields.len(), expected.len());
+    for ((ty, name), (ety, ename)) in fields.iter().zip(expected) {
+        assert_eq!((ty.as_str(), name.as_str()), (ety, ename));
+    }
+    // Pointer (8) + i32 (4, padded to 8) + i64 (8) + 7 f64 (56) + i32 (4, padded to 8) + f64 (8).
+    assert_eq!(std::mem::size_of::<PyxisUtp>(), 96, "repr(C) layout must match the header");
 }
