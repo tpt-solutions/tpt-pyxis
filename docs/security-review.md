@@ -17,7 +17,7 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
 | S5 | DoS | 64 connections, each up to 120 s idle, with no per-address limit. One host can hold all slots. | Medium | Fixed: at most 8 connections per address by default (`max_per_address`). Refusals are drained, so the 503 is delivered. |
 | S6 | DoS | One pipeline mutex is held during the broker append, which fsyncs on every message by default. A slow disk stalls all devices. | Low to medium | Known (decision D7). Group commit was tried and reverted: it did not batch under the ordering rule (see docs/performance.md). Still open: release the pipeline lock before the append, with per-device ordering kept, and decouple durability from delivery. |
 | S7 | Info | `/healthz` and `/metrics` are unauthenticated on the ingest listener. They reveal volumes and rejection reasons, not secrets. | Low | Accepted for now. Keep the listener private. |
-| S8 | Keys | Device secret keys are not handled here. Enrolment is a text file with public keys only. There is no enrolment API and no check of file permissions. | Medium | Open. Enrolment service is a Phase 1 item. |
+| S8 | Keys | Device secret keys are not handled here. Enrolment is a text file with public keys only. There is no enrolment API and no check of file permissions. | Medium | Partly fixed: on Unix the registry is refused if group or other users can write it. Windows relies on NTFS ACLs. The enrolment API is still a Phase 1 item. |
 | S9 | Device claims | `validation.qf_lra_passed` and `spoofing_risk_score` are device claims. They are signed but not trusted. Downstream consumers must use topic membership (decision D5). | Low | Documented. |
 
 ## What was checked and holds
