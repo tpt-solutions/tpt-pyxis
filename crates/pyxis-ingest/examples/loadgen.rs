@@ -203,6 +203,8 @@ fn main() {
     let addr = listener.local_addr().unwrap();
     let cfg = ServerConfig {
         max_connections: args.clients + 8,
+        // Every client connects from loopback, so the per-address limit must allow them all.
+        max_per_address: args.clients + 8,
         ..ServerConfig::default()
     };
     server::spawn(listener, pipeline, cfg).unwrap();
