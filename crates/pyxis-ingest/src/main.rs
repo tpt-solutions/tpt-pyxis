@@ -3,7 +3,8 @@
 //! `pyxis-ingest` binary.
 //!
 //! ```text
-//! pyxis-ingest [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
+//! pyxis-ingest --cert FILE --key FILE [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
+//! pyxis-ingest --plain [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
 //! ```
 //!
 //! Defaults: listen on 127.0.0.1:8443 (plain WebSocket; TLS is pending, see docs/decisions),
@@ -26,6 +27,9 @@ struct Args {
     broker: PathBuf,
     registry: PathBuf,
     dedup: usize,
+    cert: Option<PathBuf>,
+    key: Option<PathBuf>,
+    plain: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -34,9 +38,16 @@ fn parse_args() -> Result<Args, String> {
         broker: PathBuf::from("data/broker"),
         registry: PathBuf::from("devices.txt"),
         dedup: 100_000,
+        cert: None,
+        key: None,
+        plain: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
+        if flag == "--plain" {
+            args.plain = true;
+            continue;
+        }
         let value = it
             .next()
             .ok_or_else(|| std::format!("{flag} needs a value"))?;
@@ -44,6 +55,8 @@ fn parse_args() -> Result<Args, String> {
             "--listen" => args.listen = value,
             "--broker" => args.broker = PathBuf::from(value),
             "--registry" => args.registry = PathBuf::from(value),
+            "--cert" => args.cert = Some(PathBuf::from(value)),
+            "--key" => args.key = Some(PathBuf::from(value)),
             "--dedup" => {
                 args.dedup = value
                     .parse()
@@ -60,6 +73,28 @@ fn main() -> ExitCode {
         Ok(a) => a,
         Err(e) => {
             eprintln!("pyxis-ingest: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let tls = match (&args.cert, &args.key, args.plain) {
+        (Some(cert), Some(key), false) => match pyxis_ingest::tls::load_server_config(cert, key) {
+            Ok(config) => Some(config),
+            Err(e) => {
+                eprintln!("pyxis-ingest: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        (None, None, true) => None,
+        (None, None, false) => {
+            eprintln!(
+                "pyxis-ingest: TLS is required: give --cert and --key, or --plain to run without TLS"
+            );
+            return ExitCode::from(2);
+        }
+        _ => {
+            eprintln!(
+                "pyxis-ingest: --cert and --key must be given together, and not with --plain"
+            );
             return ExitCode::from(2);
         }
     };
@@ -100,8 +135,12 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    eprintln!("pyxis-ingest: listening on {}", args.listen);
-    match server::serve(listener, pipeline, ServerConfig::default()) {
+    eprintln!(
+        "pyxis-ingest: listening on {} ({})",
+        args.listen,
+        if tls.is_some() { "TLS" } else { "plain" }
+    );
+    match server::serve_with(listener, pipeline, ServerConfig::default(), tls) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("pyxis-ingest: {e}");

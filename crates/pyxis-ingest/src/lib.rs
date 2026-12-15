@@ -7,7 +7,8 @@
 //! [`registry`] (enrolled device keys), [`pipeline`] (validation), [`server`]
 //! (connections and limits).
 //!
-//! Zero external dependencies apart from `pyxis-core` (with `sign`) and `pyxis-broker`.
+//! Dependencies: `pyxis-core` (with `sign`), `pyxis-broker`, and for TLS `rustls` (no default
+//! features, so no C crypto) with `tpt-crypto-rustls`.
 
 #![forbid(unsafe_code)]
 
@@ -17,4 +18,5 @@ pub mod pipeline;
 pub mod registry;
 pub mod server;
 pub mod sha1;
+pub mod tls;
 pub mod ws;

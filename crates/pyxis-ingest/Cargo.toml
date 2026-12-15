@@ -10,6 +10,10 @@ publish = false
 [dependencies]
 pyxis-core = { path = "../pyxis-core", features = ["sign"] }
 pyxis-broker = { path = "../pyxis-broker" }
+# TLS. rustls has its default features (ring, aws-lc) turned off; tpt-crypto-rustls supplies the
+# crypto. Path dependency on the sibling checkout until tpt-crypto-rustls is pushed and published.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+tpt-crypto-rustls = { path = "../../../tpt-crypto-rustls" }
 
 [dev-dependencies]
 pyxis-testkit = { path = "../pyxis-testkit" }
