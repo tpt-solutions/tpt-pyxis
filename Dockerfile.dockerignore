@@ -1,0 +1,11 @@
+# Build context: the WIP folder. Send only the two repositories the image needs.
+*
+!tpt-pyxis
+!tpt-crypto-rustls
+# Build output, git metadata and local data stay out of the context.
+tpt-pyxis/target
+tpt-pyxis/.git
+tpt-pyxis/.github
+tpt-crypto-rustls/target
+tpt-crypto-rustls/.git
+**/data

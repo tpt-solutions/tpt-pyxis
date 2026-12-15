@@ -67,6 +67,8 @@ Each entry gives the decision, why, and what it means for later work.
 - **Decision:** the ingest service has no TLS in Phase 0. Bind to loopback or a private network only.
 - **Why:** the planned path (rustls with the tpt-crypto provider) depends on the Phase 1 audit, and that crate is not yet published.
 
+- **Update (2026-12-16):** TLS is implemented in `pyxis-ingest` through `tpt-crypto-rustls` (`--cert`/`--key`, TLS 1.2 and 1.3). The ingest refuses to start without TLS unless `--plain` is given. The provider is unaudited, so private network only until the audit. Broker TCP TLS is not done.
+
 ## D11. NMEA RMC two-digit years
 
 - **Decision:** years 80 to 99 map to 19xx, and 00 to 79 map to 20xx.

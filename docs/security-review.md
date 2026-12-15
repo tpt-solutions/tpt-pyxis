@@ -1,6 +1,6 @@
 # Security review: signing, enrolment, WebSocket, JSON, broker front end
 
-Date: 2026-12-16. Scope: the code in this repository as committed on `master`. Method: reading the
+Date: 2026-12-16 (S2 status updated the same day). Scope: the code in this repository as committed on `master`. Method: reading the
 code paths, the tests written for them, and targeted experiments. No external audit. The
 external audit of `tpt-crypto` and `tpt-crypto-rustls` is still a separate Phase 1 item. The requirements for `tpt-crypto` are in [tpt-crypto-requirements.md](tpt-crypto-requirements.md).
 
@@ -11,7 +11,7 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
 | ID | Area | Finding | Severity | Status |
 |---|---|---|---|---|
 | S1 | Broker TCP | The TCP front end has no authentication. Anyone who can reach it can publish to `telemetry.validated` and skip ingest validation. | High if run | Fixed: the first frame must be AUTH with a pre-shared token (constant-time check, 5 s timeout). `spawn_server` refuses tokens under 16 bytes. Still needs TLS (S2) before it crosses an untrusted network. |
-| S2 | Transport | No TLS. Signed payloads are not confidential, and an attacker on path can drop or delay them. | High on untrusted networks | Deferred (decision D10). |
+| S2 | Transport | No TLS. Signed payloads are not confidential, and an attacker on path can drop or delay them. | High on untrusted networks | Partly fixed: `pyxis-ingest` serves TLS 1.2 and 1.3 through `tpt-crypto-rustls` (`--cert` and `--key`). It refuses to start without TLS unless `--plain` is given. Not done: broker TCP TLS, and the external audit of the provider, which must happen before production traffic. |
 | S3 | Replay | Dedup is a bounded window of (device, timestamp). A message signed earlier and replayed after the window has moved on is accepted if its motion checks pass. | Medium | Fixed. Timestamps outside ±5 minutes of server time are rejected with `CLOCK_SKEW`. |
 | S4 | Timestamps | The first sample for a device has no motion check, so any timestamp is accepted. A far-future or far-past timestamp is stored as is. | Medium | Fixed by the same clock-skew window as S3. |
 | S5 | DoS | 64 connections, each up to 120 s idle, with no per-address limit. One host can hold all slots. | Medium | Fixed: at most 8 connections per address by default (`max_per_address`). Refusals are drained, so the 503 is delivered. |

@@ -1,7 +1,7 @@
 # pyxis-ingest runbook
 
-Covers the Phase 0/1 ingest service as it is in the repository. Not yet production-ready: TLS
-(S2) is not implemented, so the service runs on a private network only. See
+Covers the ingest service as it is in the repository. TLS is available (`--cert` and `--key`), but
+the provider has not been audited (S2). Run it on a private network until the audit is done. See
 [security review](security-review.md).
 
 ## Start
@@ -12,12 +12,14 @@ pyxis-ingest [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
 
 | Flag | Default | Notes |
 |---|---|---|
-| `--listen` | `127.0.0.1:8443` | Plain WebSocket. Serves `/healthz` and `/metrics` on the same port. |
+| `--cert`, `--key` | none | PEM certificate chain and PKCS#8 key (Ed25519, P-256 or P-384). Required with TLS. |
+| `--plain` | off | Run without TLS. Required when `--cert` and `--key` are absent. Private networks only. |
+| `--listen` | `127.0.0.1:8443` | Serves WebSocket, `/healthz` and `/metrics` on the same port. |
 | `--broker` | `data/broker` | Directory for the durable log. Created if missing. |
 | `--registry` | `devices.txt` | Enrolled device keys. Must not be writable by group or other users (Unix). |
 | `--dedup` | `100000` | Recent `(device, timestamp)` pairs remembered for duplicate detection. |
 
-Start-up order: open the registry (exit 2 on failure), open the broker (exit 1), restore state
+Start-up order: check TLS flags and load the key (exit 2), open the registry (exit 2), open the broker (exit 1), restore state
 from `telemetry.validated` (exit 1), bind the listener (exit 1), then serve. Start-up logs one
 line: `restored state from N accepted records`.
 
@@ -26,38 +28,46 @@ log, so a restart does not reopen a replay or motion gap.
 
 ## Docker
 
-```text
-docker build -t pyxis-ingest .
-docker volume create pyxis-registry
-docker volume create pyxis-data
+The build needs the sibling `tpt-crypto-rustls` checkout, so the build context is the WIP folder
+that holds both repositories:
 
-# Create the registry inside a named volume, owner-writable only. Do this as root in Linux, so
-# the file's mode is the one the service sees.
+```text
+docker build -f tpt-pyxis/Dockerfile -t pyxis-ingest "C:/Programming/2 WIP"
+```
+
+The image runs with TLS. Create a certificate chain and a PKCS#8 key (Ed25519, P-256 or P-384;
+RSA is refused), then mount them with the registry:
+
+```text
+docker volume create pyxis-data
+docker volume create pyxis-registry
+docker volume create pyxis-tls
+
+# Registry and TLS files go in named volumes, owner-writable only (see below).
 docker run --rm --user root -v pyxis-registry:/etc/pyxis --entrypoint sh pyxis-ingest \
   -c 'touch /etc/pyxis/devices.txt && chmod 644 /etc/pyxis/devices.txt'
+# Copy cert.pem and key.pem into pyxis-tls at /etc/pyxis/tls the same way, as root.
 
 docker run -d --name pyxis-ingest \
   -p 127.0.0.1:8443:8443 \
   -v pyxis-data:/var/lib/pyxis/data \
   -v pyxis-registry:/etc/pyxis:ro \
+  -v pyxis-tls:/etc/pyxis/tls:ro \
   pyxis-ingest
 ```
 
 Edit enrolments with a root shell in a helper container (`--user root`), then restart the service.
 
-**Why a named volume and not a bind mount.** The registry check (S8) refuses a file writable by
+**Why named volumes and not bind mounts.** The registry check (S8) refuses a file writable by
 group or others. Docker Desktop on Windows and macOS shows bind-mounted files as mode 777, so a
 bind-mounted registry is always refused there. The check is not loosened for this. On a Linux
 host, a bind mount with a 644 file works.
 
-**Health check.** The service answers `/healthz` on 8443 from inside the container. A health
-check is not set in the image; add one in the orchestrator, against `/healthz`.
+**Status:** the image was smoke-tested before TLS was added (health check and registry refusal
+passed). The TLS build and the new build context are not yet built or run.
 
-**Smoke test (2026-12-16, Docker Desktop, Windows host).** The image built. The test ran it with
-a 644 registry in a named volume: the service started as uid 10001, `/healthz` returned 200 and
-`/metrics` responded. With a 666 registry it exited with code 2 and the S8 message. The Linux
-workspace test suite passed inside `rust:1-bookworm` (134 tests), including the Unix registry
-permission test.
+**Health check.** `/healthz` is served on 8443 over TLS. A health check is not set in the image;
+add one in the orchestrator. Probes must use HTTPS and trust the certificate.
 
 ## Enrol, rotate and revoke devices
 
@@ -118,7 +128,8 @@ not finished.
 
 ## Known gaps
 
-- No TLS (S2). Do not expose the port to untrusted networks.
+- The TLS provider is not audited (S2). Run it on a private network until it is.
+- RSA server certificates are refused, because tpt-crypto cannot sign with RSA.
 - `/metrics` and `/healthz` are unauthenticated (S7).
 - Device key generation and storage are on the device side, and not started (Phase 1).
 - Throughput is fsync-bound: about 2 000 msg/s with `fsync` on on the measured disk (see
