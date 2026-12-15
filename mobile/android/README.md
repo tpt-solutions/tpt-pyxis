@@ -17,7 +17,7 @@ the QF_LRA rules, and buffers the accepted ones in an offline log. It is Phase 0
 | Foreground service (`java/tpt/pyxis/service/PyxisService.java`) | Done. Buffers signed UTP payloads. | Emulator: in foreground, logs, notification, buffers fixes |
 | Battery exemption (`java/tpt/pyxis/service/BatteryExemption.java`) | Done: request flow, and a check that the exemption is granted. Doze notes below. | Emulator (API 35): forced deep idle, whitelist check (`scripts/doze-check.sh`). Not on a real device. |
 | Demo app (`test/device/`) | Done, test only | Emulator |
-| Gradle module | Not started | |
+| Gradle module (`settings.gradle`, `sdk/`, `app/`) | Done. `./gradlew :app:assembleDebug` builds the APK; `:app:hostCheck` runs the host checks. The device scripts run the Gradle APK. | Gradle 8.10.2, AGP 8.6.1. Host (Windows) and emulator. |
 | Mock IMU (`java/tpt/pyxis/sensor/MockImuSource.java`) | Done. One noise-free reading per second, fused into each fix. Real IMU bias and noise not modelled. | Host JVM. Emulator run passes; acceleration is checked on the host only. |
 | Offline sync, compression, and retention | Not started. `pyxis-compress` is not wired in. | |
 | Device key (`java/tpt/pyxis/sign/KeystoreSigner.java`) | Partly done. The Ed25519 seed is wrapped by an AES-GCM key in the Android Keystore. Enrolment is not done. | Host JVM and emulator. See the notes on the key design. |
@@ -26,22 +26,27 @@ the QF_LRA rules, and buffers the accepted ones in an offline log. It is Phase 0
 ## Layout
 
 ```
+settings.gradle, build.gradle, gradle.properties, gradlew   Gradle build (dev tooling only)
+sdk/build.gradle            the SDK as an Android library; Java from ../java, native per ABI
+app/build.gradle            the on-device check app; sources and manifest from ../test
 native/pyxis_jni.c          hand-written JNI bridge to mobile/include/pyxis.h
 rust/                       Android static library: pyxis-core's C ABI plus a std panic handler
 java/tpt/pyxis/             SDK code, Android platform API only (no AndroidX, no Kotlin)
   Pyxis.java                native method declarations, Sample, ABI check on load
   Validator.java            transition checks, one accepted fix as baseline
-  sensor/MockGnssSource.java
+  sensor/MockGnssSource.java, MockImuSource.java, MockTrack.java
   log/OfflineLog.java       append-only buffer, broker-compatible segment format
-  log/SampleCodec.java      temporary 48-byte sample encoding for the log
+  sign/                     signed UTP payloads, device key, enrolment request
   service/PyxisService.java foreground service, location type
   service/BatteryExemption.java
-test/tpt/pyxis/             host checks (desktop JVM): PyxisHostCheck, log/OfflineLogCheck
+test/tpt/pyxis/             host checks (desktop JVM): PyxisHostCheck, log and sign checks
 test/device/                demo app and on-device check activity (manifest, activities)
+scripts/build-jni.sh        builds libpyxis_jni.so for one ABI (called by Gradle)
 scripts/build-device-check.sh   builds the .so, dex and signed APK without Gradle
 scripts/run-device-check.sh     installs the APK on a running emulator or device and asserts
+scripts/doze-check.sh           Doze and battery-exemption checks on the same device
 scripts/build-host-check.bat    builds the bridge as a Windows DLL for the host JVM check
-build/                      build output (gitignored)
+build/                      build output of the scripts (gitignored)
 ```
 
 `rust/` is its own crate, outside the main workspace. `pyxis-core` is `no_std`, so the Android
@@ -53,26 +58,28 @@ Needs: a JDK on `PATH` (`JAVA_HOME` for the Windows DLL build); `ANDROID_HOME` p
 with `platforms/android-35` and `build-tools/35.0.0`; `ANDROID_NDK_HOME` at NDK 27.x; Rust with
 the Android targets (`rustup target add aarch64-linux-android x86_64-linux-android
 armv7-linux-androideabi i686-linux-android`). The host DLL also needs the MSVC Build Tools.
+The Gradle wrapper downloads Gradle 8.10.2 and AGP 8.6.1 on first use. The native step runs under
+Git Bash, set by `pyxis.bash` in `gradle.properties` (the WSL `bash` cannot run the scripts).
 
 ```sh
-# Android build of the bridge, the demo APK, and the check classes (x86_64 for the emulator)
+# Gradle: the APK (app/build/outputs/apk/debug/app-debug.apk) with the x86_64 native library
+./gradlew :app:assembleDebug
+
+# Gradle: the host check on the desktop JVM (Windows: builds the DLL, then runs PyxisHostCheck)
+./gradlew :app:hostCheck
+
+# On a running emulator or device, with the Gradle APK (or leave PYXIS_APK unset for the script's own APK)
+PYXIS_APK=app/build/outputs/apk/debug/app-debug.apk scripts/run-device-check.sh x86_64 15
+PYXIS_APK=app/build/outputs/apk/debug/app-debug.apk scripts/doze-check.sh x86_64 30
+
+# Without Gradle: the same APK built by the scripts, then the same device checks
 scripts/build-device-check.sh x86_64
-
-# On a running emulator or device: install, run the bridge checks, run the service for 15 s
 scripts/run-device-check.sh x86_64 15
-
-# On the same device: Doze and battery-exemption checks (forces deep idle for 30 s)
 scripts/doze-check.sh x86_64 30
 ```
 
-Host checks run on the desktop JVM through a Windows DLL of the same bridge:
-
-```bat
-cargo build --release --target x86_64-pc-windows-msvc      (in mobile\android\rust)
-scripts\build-host-check.bat                               (with JAVA_HOME set)
-javac -d build\host\classes <java and test sources>
-java -Djava.library.path=build\host -cp build\host\classes tpt.pyxis.PyxisHostCheck
-```
+ABIs for the native library are set by `pyxis.abis` in `gradle.properties` (x86_64 only for now).
+The device scripts reinstall the app when the signing key differs, which clears its data.
 
 Both checks print one PASS or FAIL line per check and exit non-zero on any failure. The device
 script also prints a PASS or FAIL line for each of its own assertions.
