@@ -1,0 +1,45 @@
+# tpt-pyxis licence and supply-chain policy. Enforced by `cargo deny check` in CI.
+#
+# Inbound policy (todo.md): MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016,
+# Unlicense. No Apache-2.0-only code. Dual "MIT OR Apache-2.0" crates pass only
+# through the MIT clause (O1), which is what the expression check below does: a
+# crate passes when one of its alternatives is on the allow list.
+#
+# This file is stricter than the tpt-crypto one: it lists no Apache-2.0 exception.
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.95
+allow = [
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Zlib",
+    "Unicode-DFS-2016",
+    "Unlicense",
+]
+# No exceptions. Add one only with a recorded decision in docs/licensing.md.
+exceptions = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Workspace path dependencies are not wildcards in the sense this rule targets.
+allow-wildcard-paths = true
+highlight = "all"
+deny = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

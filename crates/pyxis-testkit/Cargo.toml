@@ -1,0 +1,10 @@
+[package]
+name = "pyxis-testkit"
+description = "Zero-dependency property-test runner for tpt-pyxis (xorshift PRNG, shrinking)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
