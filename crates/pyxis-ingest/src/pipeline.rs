@@ -6,9 +6,10 @@
 //! 1. size and syntax (`utp::decode`);
 //! 2. device is enrolled (registry);
 //! 3. Ed25519 signature over the canonical encoding (`verify_strict`);
-//! 4. duplicate `(device_id, timestamp_utc)` within the dedup window;
-//! 5. QF_LRA: single-sample bounds and the transition from the device's last accepted sample;
-//! 6. publish the original text to `telemetry.validated`.
+//! 4. timestamp within the clock-skew window of server time, if one is configured;
+//! 5. duplicate `(device_id, timestamp_utc)` within the dedup window;
+//! 6. QF_LRA: single-sample bounds and the transition from the device's last accepted sample;
+//! 7. publish the original text to `telemetry.validated`.
 //!
 //! Only accepted messages are published. The payload is published as received,
 //! so downstream consumers can re-verify the signature.
@@ -27,6 +28,17 @@ use std::sync::{Mutex, MutexGuard};
 
 /// Topic on which accepted payloads are published.
 pub const TOPIC_VALIDATED: &str = "telemetry.validated";
+
+/// Default clock-skew tolerance used by the binary: five minutes either side of server time (S3/S4).
+pub const DEFAULT_MAX_SKEW_MS: i64 = 300_000;
+
+/// Current time in milliseconds since the Unix epoch, for [`Pipeline::with_time_window`].
+pub fn system_now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+        .unwrap_or(0)
+}
 
 /// Where accepted payloads go. Implemented for the broker.
 pub trait Sink: Send + Sync {
@@ -57,6 +69,8 @@ pub enum Reject {
     Revoked,
     /// The signature does not verify against any key.
     BadSignature,
+    /// The timestamp is further from server time than the configured window allows.
+    ClockSkew,
     /// The same (device, timestamp) was already accepted.
     Duplicate,
     /// A QF_LRA constraint failed.
@@ -73,6 +87,7 @@ impl Reject {
             Reject::UnknownDevice => "UNKNOWN_DEVICE",
             Reject::Revoked => "REVOKED",
             Reject::BadSignature => "BAD_SIGNATURE",
+            Reject::ClockSkew => "CLOCK_SKEW",
             Reject::Duplicate => "DUPLICATE",
             Reject::Qf(r) => r.as_str(),
             Reject::Storage => "STORAGE",
@@ -164,6 +179,14 @@ pub struct Pipeline<S: Sink> {
     sink: S,
     state: Mutex<State>,
     metrics: Metrics,
+    clock: Option<ClockWindow>,
+}
+
+/// Allowed distance between a message's timestamp and server time.
+#[derive(Debug, Clone, Copy)]
+struct ClockWindow {
+    max_skew_ms: i64,
+    now_ms: fn() -> i64,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -182,7 +205,21 @@ impl<S: Sink> Pipeline<S> {
                 dedup: Dedup::new(dedup_window),
             }),
             metrics: Metrics::default(),
+            clock: None,
         }
+    }
+
+    /// Reject messages whose timestamp differs from `now_ms()` by more than `max_skew_ms`.
+    ///
+    /// Off by default, so library callers with fixed test timestamps are unaffected.
+    /// The binary enables it with [`DEFAULT_MAX_SKEW_MS`] and [`system_now_ms`].
+    /// The check runs after the signature, so only enrolled, signed messages get this verdict.
+    pub fn with_time_window(mut self, max_skew_ms: i64, now_ms: fn() -> i64) -> Self {
+        self.clock = Some(ClockWindow {
+            max_skew_ms: max_skew_ms.max(0),
+            now_ms,
+        });
+        self
     }
 
     /// Counters for this pipeline.
@@ -275,6 +312,13 @@ impl<S: Sink> Pipeline<S> {
                 return Err(Reject::Revoked);
             }
             return Err(Reject::BadSignature);
+        }
+
+        if let Some(w) = self.clock {
+            let skew = i128::from(msg.timestamp_utc) - i128::from((w.now_ms)());
+            if skew.abs() > i128::from(w.max_skew_ms) {
+                return Err(Reject::ClockSkew);
+            }
         }
 
         let sample = sample_of(&msg);
@@ -453,5 +497,47 @@ mod tests {
             let t = signed_text(ts * 1000, -36.85, 174.76, 0.0);
             assert_eq!(p.process(&t), Verdict::Accepted { offset: ts as u64 });
         }
+    }
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn fixed_now() -> i64 {
+        NOW
+    }
+
+    #[test]
+    fn clock_window_rejects_timestamps_far_from_server_time() {
+        let p = pipeline(MemSink::default()).with_time_window(DEFAULT_MAX_SKEW_MS, fixed_now);
+        // Six minutes in the past and in the future: outside the five-minute window.
+        let past = signed_text(NOW - 360_000, -36.85, 174.76, 0.0);
+        let future = signed_text(NOW + 360_000, -36.85, 174.76, 0.0);
+        assert_eq!(p.process(&past), Verdict::Rejected(Reject::ClockSkew));
+        assert_eq!(p.process(&future), Verdict::Rejected(Reject::ClockSkew));
+        // A fixed 1970-era timestamp is also far outside.
+        let epoch = signed_text(1_000, -36.85, 174.76, 0.0);
+        assert_eq!(p.process(&epoch), Verdict::Rejected(Reject::ClockSkew));
+    }
+
+    #[test]
+    fn clock_window_accepts_timestamps_inside_the_window() {
+        let p = pipeline(MemSink::default()).with_time_window(DEFAULT_MAX_SKEW_MS, fixed_now);
+        let now = signed_text(NOW, -36.85, 174.76, 0.0);
+        assert!(matches!(p.process(&now), Verdict::Accepted { .. }));
+        // Just inside the edge. A fresh pipeline, so the motion check has no earlier sample to compare.
+        let edge = pipeline(MemSink::default()).with_time_window(DEFAULT_MAX_SKEW_MS, fixed_now);
+        let late = signed_text(NOW + 299_000, -36.85, 174.76, 0.0);
+        assert!(matches!(edge.process(&late), Verdict::Accepted { .. }));
+    }
+
+    #[test]
+    fn clock_window_is_off_by_default() {
+        let p = pipeline(MemSink::default());
+        let epoch = signed_text(1_000, -36.85, 174.76, 0.0);
+        assert!(matches!(p.process(&epoch), Verdict::Accepted { .. }));
+    }
+
+    #[test]
+    fn clock_skew_code_is_stable() {
+        assert_eq!(Reject::ClockSkew.code(), "CLOCK_SKEW");
     }
 }

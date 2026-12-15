@@ -8,11 +8,12 @@
 //!
 //! Defaults: listen on 127.0.0.1:8443 (plain WebSocket; TLS is pending, see docs/decisions),
 //! broker in ./data/broker, registry in ./devices.txt, dedup window 100000.
+//! Timestamps more than five minutes from server time are rejected (CLOCK_SKEW).
 
 use pyxis_broker::broker::Broker;
 use pyxis_broker::log::{FsyncPolicy, LogConfig, Retention};
 use pyxis_core::qf_lra::DEFAULT_LIMITS;
-use pyxis_ingest::pipeline::Pipeline;
+use pyxis_ingest::pipeline::{system_now_ms, Pipeline, DEFAULT_MAX_SKEW_MS};
 use pyxis_ingest::registry::Registry;
 use pyxis_ingest::server::{self, ServerConfig};
 use std::net::TcpListener;
@@ -81,12 +82,10 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let pipeline = Arc::new(Pipeline::new(
-        registry,
-        DEFAULT_LIMITS,
-        Arc::clone(&broker),
-        args.dedup,
-    ));
+    let pipeline = Arc::new(
+        Pipeline::new(registry, DEFAULT_LIMITS, Arc::clone(&broker), args.dedup)
+            .with_time_window(DEFAULT_MAX_SKEW_MS, system_now_ms),
+    );
     match pipeline.recover_from(&broker) {
         Ok(n) => eprintln!("pyxis-ingest: restored state from {n} accepted records"),
         Err(e) => {

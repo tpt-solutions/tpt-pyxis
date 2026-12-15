@@ -12,8 +12,8 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
 |---|---|---|---|---|
 | S1 | Broker TCP | The TCP front end has no authentication. Anyone who can reach it can publish to `telemetry.validated` and skip ingest validation. | High if run | Not started by the ingest binary. Must be fixed before the broker front end is exposed. |
 | S2 | Transport | No TLS. Signed payloads are not confidential, and an attacker on path can drop or delay them. | High on untrusted networks | Deferred (decision D10). |
-| S3 | Replay | Dedup is a bounded window of (device, timestamp). A message signed earlier and replayed after the window has moved on is accepted if its motion checks pass. | Medium | Open. Needs a freshness check on timestamps. |
-| S4 | Timestamps | The first sample for a device has no motion check, so any timestamp is accepted. A far-future or far-past timestamp is stored as is. | Medium | Open. Needs a clock-skew bound against server time. |
+| S3 | Replay | Dedup is a bounded window of (device, timestamp). A message signed earlier and replayed after the window has moved on is accepted if its motion checks pass. | Medium | Fixed. Timestamps outside ±5 minutes of server time are rejected with `CLOCK_SKEW`. |
+| S4 | Timestamps | The first sample for a device has no motion check, so any timestamp is accepted. A far-future or far-past timestamp is stored as is. | Medium | Fixed by the same clock-skew window as S3. |
 | S5 | DoS | 64 connections, each up to 120 s idle, with no per-address limit. One host can hold all slots. | Medium | Fixed: at most 8 connections per address by default (`max_per_address`). Refusals are drained, so the 503 is delivered. |
 | S6 | DoS | One pipeline mutex is held during the broker append, which fsyncs on every message by default. A slow disk stalls all devices. | Low to medium | Known (decision D7). Group commit or sharding is open. |
 | S7 | Info | `/healthz` and `/metrics` are unauthenticated on the ingest listener. They reveal volumes and rejection reasons, not secrets. | Low | Accepted for now. Keep the listener private. |
@@ -55,14 +55,18 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
    authentication (per-client shared key or certificate) and make it read-only for consumers if
    that is the intent.
 2. **S2.** TLS on the ingest WebSocket. Blocked on the Phase 1 TLS work and the audit.
-3. **S3 and S4.** Add a timestamp window against server time (for example ±5 minutes, with the
-   device clock offset reported), and reject samples outside it. Keep dedup for the window.
+3. **S3 and S4.** Done. `Pipeline::with_time_window` rejects timestamps more than 5 minutes from
+   server time (`DEFAULT_MAX_SKEW_MS`, enabled by the binary, `CLOCK_SKEW` verdict). The library
+   default is off so that fixed-timestamp tests keep working. Still open: reporting the device
+   clock offset to the device.
 4. **S5.** Done (per-address limit). Still open: a shorter idle timeout for devices that report on a
    fixed schedule, and a decision on the per-address default.
 
 ## Notes
 
-- Tests use fixed timestamps far from the current time. Adding S4 will need the tests to use
-  current time. That change is deliberate.
+- The clock window is off by default in the library. The binary turns it on. Tests that use
+  fixed 1970-era timestamps therefore do not need to change; the window tests use a fixed clock.
+- The load generator builds its own pipeline without the window, so it does not exercise the
+  skew check.
 - The fuzz tests are property tests, not coverage-guided fuzzing. cargo-fuzz needs nightly and is
   not set up in CI.
