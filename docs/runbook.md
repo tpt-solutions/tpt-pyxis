@@ -28,18 +28,36 @@ log, so a restart does not reopen a replay or motion gap.
 
 ```text
 docker build -t pyxis-ingest .
+docker volume create pyxis-registry
+docker volume create pyxis-data
+
+# Create the registry inside a named volume, owner-writable only. Do this as root in Linux, so
+# the file's mode is the one the service sees.
+docker run --rm --user root -v pyxis-registry:/etc/pyxis --entrypoint sh pyxis-ingest \
+  -c 'touch /etc/pyxis/devices.txt && chmod 644 /etc/pyxis/devices.txt'
+
 docker run -d --name pyxis-ingest \
   -p 127.0.0.1:8443:8443 \
   -v pyxis-data:/var/lib/pyxis/data \
-  -v /srv/pyxis/devices.txt:/etc/pyxis/devices.txt:ro \
+  -v pyxis-registry:/etc/pyxis:ro \
   pyxis-ingest
 ```
 
-The image runs as a non-root user (uid 10001). The registry file on the host must be readable
-by that user and not writable by group or others. Publish the port only on a private interface.
+Edit enrolments with a root shell in a helper container (`--user root`), then restart the service.
 
-**Status:** the Dockerfile is written but has not been built or run. Docker Desktop was not
-running on the build machine (2026-12-16). Build and smoke-test it before relying on it.
+**Why a named volume and not a bind mount.** The registry check (S8) refuses a file writable by
+group or others. Docker Desktop on Windows and macOS shows bind-mounted files as mode 777, so a
+bind-mounted registry is always refused there. The check is not loosened for this. On a Linux
+host, a bind mount with a 644 file works.
+
+**Health check.** The service answers `/healthz` on 8443 from inside the container. A health
+check is not set in the image; add one in the orchestrator, against `/healthz`.
+
+**Smoke test (2026-12-16, Docker Desktop, Windows host).** The image built. The test ran it with
+a 644 registry in a named volume: the service started as uid 10001, `/healthz` returned 200 and
+`/metrics` responded. With a 666 registry it exited with code 2 and the S8 message. The Linux
+workspace test suite passed inside `rust:1-bookworm` (134 tests), including the Unix registry
+permission test.
 
 ## Enrol, rotate and revoke devices
 

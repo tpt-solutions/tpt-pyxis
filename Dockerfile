@@ -22,7 +22,7 @@ WORKDIR /var/lib/pyxis
 # Broker log (durable, fsync per record) and the device registry.
 VOLUME ["/var/lib/pyxis/data"]
 EXPOSE 8443
-# The registry is mounted read-only at /etc/pyxis/devices.txt. It must not be writable by
-# group or other users (S8); the ingest refuses to start otherwise.
+# The registry is mounted read-only at /etc/pyxis. The file must not be writable by group or
+# other users (S8); the ingest refuses to start otherwise. See docs/runbook.md for Docker Desktop.
 ENTRYPOINT ["pyxis-ingest"]
 CMD ["--listen", "0.0.0.0:8443", "--broker", "/var/lib/pyxis/data/broker", "--registry", "/etc/pyxis/devices.txt"]
