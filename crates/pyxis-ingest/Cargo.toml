@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+readme = "README.md"
+keywords = ["websocket", "rfc6455", "telemetry", "ingest", "ed25519"]
+categories = ["network-programming", "web-programming::websocket", "cryptography"]
 publish = false
 
 [dependencies]

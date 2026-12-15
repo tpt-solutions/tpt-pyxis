@@ -5,6 +5,9 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+readme = "README.md"
+keywords = ["message-broker", "append-only-log", "pubsub", "durable", "tls"]
+categories = ["database-implementations", "network-programming"]
 publish = false
 
 [dependencies]
