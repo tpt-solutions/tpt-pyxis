@@ -3,20 +3,23 @@
 Written for: the people who own `tpt-crypto` and `tpt-crypto-rustls`, and for the pyxis
 maintainers deciding when TLS (S2, decision D10) can go in.
 
-Status on 2026-12-16:
+Status on 2026-12-16 (updated after the local clones were available):
 
-- None of the six crates (`tpt-crypto`, `tpt-crypto-sig`, `tpt-crypto-curve`, `tpt-crypto-hash`,
-  `tpt-crypto-aead`, `tpt-crypto-rustls`) is on crates.io. The sparse index returns 404 for each.
-- No local checkout was found under `C:\Programming\2 WIP`.
-- So nothing below was checked against source. It is what pyxis needs, from the todo list, the
-  licensing record and the security review. Each item should be confirmed against the crates
-  once they are available.
+- None of the crates is on crates.io. The sparse index returns 404 for each.
+- `tpt-crypto` is cloned at `C:\Programming\2 WIP\tpt-crypto` (`master` at `73facaa`, the same
+  as GitHub). `tpt-crypto-rustls` is cloned at `C:\Programming\2 WIP\tpt-crypto-rustls`.
+- The tpt-crypto baseline passes: `cargo test --workspace --all-features`, 94 tests, 0 failed.
+- Against pyxis's `deny.toml`, the tpt-crypto core crates pass the licence check. The failures
+  come from `tpt-crypto-examples`, which pulls in rustls (ISC).
+- Server-side TLS now exists in `tpt-crypto-rustls` (branch `server-signing`, commit `6640359`),
+  for Ed25519, P-256 and P-384 keys. Items 3 and 4 below are done, except RSA.
 
 ## Blocking: pyxis cannot turn on TLS until these hold
 
 1. **Published, from a source our policy allows.** `deny.toml` allows only the crates.io registry
-   (`unknown-git = "deny"`). Either publish to crates.io, or make an explicit policy decision to
-   allow another registry. Pinning a git revision is not allowed without that decision.
+   (`unknown-git = "deny"`). `tpt-crypto-rustls` pins `tpt-crypto` by git revision (`73facaa`).
+   Either publish to crates.io, or make an explicit policy decision to allow that git source.
+   Pinning a git revision is not allowed under our policy without that decision.
 
 2. **Licence fits our policy.** Each crate in the TLS chain must be `MIT OR Apache-2.0` (the MIT
    clause is what we accept), or a licence already on our allow list. `deny.toml` denies
@@ -24,16 +27,17 @@ Status on 2026-12-16:
    policy. Every transitive dependency must also pass `cargo deny check`. Record the result in
    `docs/licensing.md`.
 
-3. **Server-side handshake in `tpt-crypto-rustls`.** Today the crate is client-only (todo, O4).
-   pyxis is the server. It needs a `ServerConfig`-style path that accepts connections, using a
-   certificate chain and private key loaded from PEM files.
+3. **Server-side handshake in `tpt-crypto-rustls`.** Done on branch `server-signing`
+   (commit `6640359`): the provider loads PKCS#8 keys and signs. Not merged or published.
 
 4. **TLS 1.2 minimum, TLS 1.3 preferred.** The provider must refuse TLS 1.0 and 1.1. It should
-   offer only AEAD suites with forward secrecy:
-   - TLS 1.3: `TLS_AES_128_GCM_SHA256` and `TLS_CHACHA20_POLY1305_SHA256`.
-   - TLS 1.2: ECDHE with AES-GCM or ChaCha20-Poly1305 only. No RSA key exchange, no CBC.
-   - Key exchange: X25519. P-256 is needed for interop with clients that do not offer X25519.
-   - Server signatures: Ed25519 and ECDSA P-256 at least. RSA-PSS if the certificate is RSA.
+   offer only AEAD suites with forward secrecy. Done in the provider:
+   - TLS 1.3: `TLS_AES_128_GCM_SHA256`, `TLS_AES_256_GCM_SHA384`, `TLS_CHACHA20_POLY1305_SHA256`.
+   - TLS 1.2: ECDHE with AES-GCM or ChaCha20-Poly1305. No RSA key exchange, no CBC.
+   - Key exchange: X25519, P-256 and P-384.
+   - Server signatures: Ed25519, ECDSA P-256 and P-384. **RSA is still missing**: tpt-crypto
+     verifies RSA but cannot sign, so RSA certificates are refused. Use an ECDSA or Ed25519
+     certificate for pyxis, or add RSA signing to tpt-crypto-sig.
 
 5. **Randomness from the operating system.** Session keys and nonces must come from the OS CSPRNG,
    and the source must be documented. Failure to read it must be an error, not a fallback.
@@ -45,8 +49,10 @@ Status on 2026-12-16:
 
 ## Needed for pyxis to build and run
 
-7. **Rust 1.75 or newer.** The pyxis workspace sets `rust-version = "1.75"`. Dependencies that need
-   a newer compiler break the build for us.
+7. **Rust version.** tpt-crypto and tpt-crypto-rustls set `rust-version = "1.84"`. The pyxis
+   workspace sets `rust-version = "1.75"`. Either pyxis raises its MSRV to 1.84, or the TLS
+   crates are built only with a newer toolchain. This is a pyxis decision, not a change to
+   tpt-crypto.
 
 8. **Test vectors and interop.** Known-answer tests for each primitive (RFC 8446 and RFC 7748 at
    least), and a handshake test against a standard client. The handshake test should be a
@@ -58,6 +64,18 @@ Status on 2026-12-16:
 
 10. **A minimal feature set.** Our policy prefers few dependencies. Ideally the provider has no
     dependency beyond the audited primitives, and cargo features let us drop unused algorithms.
+
+## What changed in tpt-crypto itself
+
+Nothing in `tpt-crypto` had to change for the server work. The Ed25519, ECDSA and PKCS#8 APIs
+were already at its `master`. The rustls adapter pinned an older revision (`8b73d9b`), which
+predated the key encodings. Its pin is now `73facaa`.
+
+## Still needed from the tpt-crypto side
+
+- Publishing to crates.io, or an agreed git-source policy (item 1).
+- RSA signing in `tpt-crypto-sig`, only if RSA server certificates are required (item 4).
+- The external audit (item 6). Nothing in the code can replace it.
 
 ## What pyxis will change when these land
 
