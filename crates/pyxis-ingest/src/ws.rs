@@ -208,8 +208,21 @@ pub fn write_http_response<W: Write>(
     content_type: &str,
     body: &str,
 ) -> io::Result<()> {
+    write_http_response_with(w, status, reason, content_type, "", body)
+}
+
+/// As [`write_http_response`], with extra header lines. `extra` is either empty or lines that each
+/// end in `\r\n`.
+pub fn write_http_response_with<W: Write>(
+    w: &mut W,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    extra: &str,
+    body: &str,
+) -> io::Result<()> {
     let head = std::format!(
-        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n{extra}Connection: close\r\n\r\n",
         body.len()
     );
     w.write_all(head.as_bytes())?;

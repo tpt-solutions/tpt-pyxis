@@ -102,7 +102,7 @@ Replacements for Apache-2.0 items:
 ## Phase 1: Production Hardening
 
 - [ ] Add a server-side TLS 1.3 (and 1.2) provider to `tpt-crypto-rustls`. Today it is client-only (O4).
-- [ ] TLS hardening for the ingest and broker front ends: TLS 1.2 minimum, certificate renewal process, HSTS on the HTTP upgrade path *TLS 1.2 minimum done for ingest. HSTS and certificate renewal not done. Broker TCP TLS is done.*
+- [ ] TLS hardening for the ingest and broker front ends: TLS 1.2 minimum, certificate renewal process, HSTS on the HTTP upgrade path *TLS 1.2 minimum done for ingest. HSTS done on TLS responses (`/healthz`, `/metrics`; one year). Certificate renewal not done. Broker TCP TLS is done.*
 - [ ] Record the TLS dependency chain (rustls, the tpt-crypto provider, and their transitive deps) in `docs/licensing.md`
 - [ ] External audit of `tpt-crypto` and `tpt-crypto-rustls`. **Skipped by owner decision (2026-12-16):** TLS is used in production without it, as an accepted risk. Both READMEs say they are unaudited reference code.
 - [ ] Write our own `deny.toml`, stricter than the tpt-crypto one. That file allows Apache-2.0 alone, which our policy forbids.

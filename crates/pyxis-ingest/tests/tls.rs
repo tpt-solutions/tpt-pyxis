@@ -65,6 +65,10 @@ fn healthz_is_served_over_tls_1_3() {
     tls.read_to_string(&mut response).unwrap();
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     assert!(response.ends_with("ok\n"), "{response}");
+    assert!(
+        response.contains("Strict-Transport-Security: max-age=31536000\r\n"),
+        "{response}"
+    );
     assert_eq!(
         tls.conn.protocol_version(),
         Some(rustls::ProtocolVersion::TLSv1_3)

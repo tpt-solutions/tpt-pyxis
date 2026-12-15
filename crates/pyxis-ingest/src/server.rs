@@ -36,6 +36,10 @@ pub trait Transport: Read + Write {
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()>;
     /// Send any pending TLS close, then shut down the write side of the socket.
     fn finish_writes(&mut self);
+    /// Extra response header lines for this transport (each ending in `\r\n`). TLS adds HSTS.
+    fn extra_headers(&self) -> &'static str {
+        ""
+    }
 }
 
 impl Transport for TcpStream {
@@ -70,6 +74,11 @@ impl Write for TlsTransport {
 impl Transport for TlsTransport {
     fn set_read_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         self.0.sock.set_read_timeout(timeout)
+    }
+
+    fn extra_headers(&self) -> &'static str {
+        // One year. Only sent over TLS: HSTS over plain HTTP has no effect and is not allowed.
+        "Strict-Transport-Security: max-age=31536000\r\n"
     }
 
     fn finish_writes(&mut self) {
@@ -287,15 +296,24 @@ fn connection<T: Transport, S: Sink>(
 
     match req.path.as_str() {
         "/healthz" => {
-            let result = ws::write_http_response(&mut stream, 200, "OK", "text/plain", "ok\n");
+            let extra = stream.extra_headers();
+            let result =
+                ws::write_http_response_with(&mut stream, 200, "OK", "text/plain", extra, "ok\n");
             // Send TLS close_notify, so the peer sees a clean end of stream.
             stream.finish_writes();
             return result;
         }
         "/metrics" => {
             let body = pipeline.metrics().render();
-            let result =
-                ws::write_http_response(&mut stream, 200, "OK", "text/plain; version=0.0.4", &body);
+            let extra = stream.extra_headers();
+            let result = ws::write_http_response_with(
+                &mut stream,
+                200,
+                "OK",
+                "text/plain; version=0.0.4",
+                extra,
+                &body,
+            );
             stream.finish_writes();
             return result;
         }
