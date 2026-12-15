@@ -53,6 +53,7 @@ public final class DemoActivity extends Activity {
         }
         startForegroundService(new Intent(this, PyxisService.class));
 
+        Log.i(TAG, "battery exempt: " + BatteryExemption.isExempt(this));
         Intent exemption = BatteryExemption.requestIntent(this);
         if (exemption != null) {
             startActivity(exemption);
