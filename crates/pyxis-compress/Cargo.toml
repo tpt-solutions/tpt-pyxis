@@ -1,0 +1,13 @@
+[package]
+name = "pyxis-compress"
+description = "Zero-dependency LZ77-style compression for tpt-pyxis offline buffers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+pyxis-testkit = { path = "../pyxis-testkit" }

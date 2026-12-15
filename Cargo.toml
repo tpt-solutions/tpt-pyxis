@@ -5,6 +5,7 @@ members = [
     "crates/pyxis-testkit",
     "crates/pyxis-broker",
     "crates/pyxis-ingest",
+    "crates/pyxis-compress",
 ]
 
 [workspace.package]
