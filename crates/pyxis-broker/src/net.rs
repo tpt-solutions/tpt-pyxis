@@ -1,6 +1,6 @@
 // Copyright (c) 2026 TPT Solutions
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! TCP front end with custom length-prefixed framing.
+//! TCP front end with custom length-prefixed framing, optionally over TLS.
 //!
 //! **Frame.** `[len: u32 BE][body]`. `len` is checked against the configured
 //! maximum before the body is allocated.
@@ -24,26 +24,36 @@
 //! **Authentication (S1).** The first frame on every connection must be AUTH:
 //! `06 [token bytes, rest of frame]`. The server replies `80` if the token matches, otherwise
 //! `ff 05 authentication failed` and closes. The token is compared in constant time. A connection
-//! that has not authenticated within [`AUTH_TIMEOUT`] is closed. [`spawn_server`] refuses to start
-//! without a token of at least [`MIN_TOKEN_LEN`] bytes, so the front end cannot run open.
-//! The token is a pre-shared secret. It does not protect the traffic: run this behind TLS or on
-//! a trusted host only.
+//! that has not authenticated within [`AUTH_TIMEOUT`] is closed. [`spawn_server`] and
+//! [`spawn_server_with`] refuse to start without a token of at least [`MIN_TOKEN_LEN`] bytes, so
+//! the front end cannot run open.
+//!
+//! **Transport (S2).** [`spawn_server_with`] with a TLS config wraps every connection in TLS
+//! before the first frame is read; the token then never crosses the wire in the clear. With
+//! [`spawn_server`] there is no encryption: the token and all data are plain, and that mode is
+//! for a trusted host only. The TLS configuration comes from [`crate::tls`].
 
 use crate::broker::{Broker, Message};
 use crate::BrokerError;
+use rustls::pki_types::ServerName;
+use rustls::{
+    ClientConfig, ClientConnection, ServerConfig as TlsServerConfig, ServerConnection, StreamOwned,
+};
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// Shortest token that `spawn_server` accepts.
+/// Shortest token that the server accepts.
 pub const MIN_TOKEN_LEN: usize = 16;
-/// How long a new connection may take to send its AUTH frame.
+/// How long a new connection may take to send its AUTH frame (this includes the TLS handshake).
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Largest AUTH frame accepted before authentication.
 const MAX_AUTH_FRAME: usize = 1024;
+/// How long to wait for the peer's close_notify when closing a TLS connection.
+const CLOSE_WAIT: Duration = Duration::from_millis(500);
 
 /// Opcodes.
 pub const OP_PUBLISH: u8 = 0x01;
@@ -81,7 +91,7 @@ pub const ERR_PROTOCOL: u8 = 5;
 /// Network-layer error (client side).
 #[derive(Debug)]
 pub enum NetError {
-    /// Socket error.
+    /// Socket error (including TLS failures).
     Io(io::Error),
     /// The peer sent something that does not follow the protocol.
     Protocol(&'static str),
@@ -119,6 +129,74 @@ impl Default for ServerConfig {
             max_frame: 1024 * 1024,
             max_connections: 64,
             subscription_queue: 1024,
+        }
+    }
+}
+
+/// The byte stream under a connection: plain TCP, or TLS over TCP.
+enum Wire {
+    Plain(TcpStream),
+    ServerTls(Box<StreamOwned<ServerConnection, TcpStream>>),
+    ClientTls(Box<StreamOwned<ClientConnection, TcpStream>>),
+}
+
+impl Wire {
+    /// The underlying socket, for timeouts.
+    fn tcp(&self) -> &TcpStream {
+        match self {
+            Wire::Plain(s) => s,
+            Wire::ServerTls(s) => &s.sock,
+            Wire::ClientTls(s) => &s.sock,
+        }
+    }
+
+    /// Send TLS close_notify where there is TLS, then shut the write side. Errors are ignored:
+    /// the peer may already be gone.
+    fn close(&mut self) {
+        match self {
+            Wire::Plain(s) => {
+                let _ = s.shutdown(Shutdown::Write);
+            }
+            Wire::ServerTls(s) => {
+                s.conn.send_close_notify();
+                let _ = s.sock.set_read_timeout(Some(CLOSE_WAIT));
+                let _ = s.conn.complete_io(&mut s.sock);
+                let _ = s.sock.shutdown(Shutdown::Write);
+            }
+            Wire::ClientTls(s) => {
+                s.conn.send_close_notify();
+                let _ = s.sock.set_read_timeout(Some(CLOSE_WAIT));
+                let _ = s.conn.complete_io(&mut s.sock);
+                let _ = s.sock.shutdown(Shutdown::Write);
+            }
+        }
+    }
+}
+
+impl Read for Wire {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Wire::Plain(s) => s.read(buf),
+            Wire::ServerTls(s) => s.read(buf),
+            Wire::ClientTls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Wire {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Wire::Plain(s) => s.write(buf),
+            Wire::ServerTls(s) => s.write(buf),
+            Wire::ClientTls(s) => s.write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Wire::Plain(s) => s.flush(),
+            Wire::ServerTls(s) => s.flush(),
+            Wire::ClientTls(s) => s.flush(),
         }
     }
 }
@@ -227,16 +305,29 @@ fn protocol_error(msg: &str) -> Vec<u8> {
     out
 }
 
-/// Start the accept loop on a background thread. Each connection gets its own thread.
-/// Connections beyond `max_connections` receive an error frame and are closed.
+/// Start the accept loop on a background thread, with no encryption. Each connection gets its
+/// own thread. Connections beyond `max_connections` receive an error frame and are closed.
 ///
-/// `token` is the pre-shared secret every client must present (see the module docs).
-/// Returns an error, and starts nothing, if the token is shorter than [`MIN_TOKEN_LEN`].
+/// `token` is the pre-shared secret every client must present (see the module docs). Returns an
+/// error, and starts nothing, if the token is shorter than [`MIN_TOKEN_LEN`]. The traffic is not
+/// encrypted: prefer [`spawn_server_with`] with a TLS config.
 pub fn spawn_server(
     listener: TcpListener,
     broker: Arc<Broker>,
     cfg: ServerConfig,
     token: &[u8],
+) -> io::Result<JoinHandle<()>> {
+    spawn_server_with(listener, broker, cfg, token, None)
+}
+
+/// Like [`spawn_server`], but when `tls` is given every connection is wrapped in TLS 1.2 or 1.3
+/// before the first frame is read. Build the config with [`crate::tls::load_server_config`].
+pub fn spawn_server_with(
+    listener: TcpListener,
+    broker: Arc<Broker>,
+    cfg: ServerConfig,
+    token: &[u8],
+    tls: Option<Arc<TlsServerConfig>>,
 ) -> io::Result<JoinHandle<()>> {
     if token.len() < MIN_TOKEN_LEN {
         return Err(io::Error::new(
@@ -260,8 +351,9 @@ pub fn spawn_server(
             let broker = Arc::clone(&broker);
             let active = Arc::clone(&active);
             let token = Arc::clone(&token);
+            let tls = tls.clone();
             thread::spawn(move || {
-                let _ = handle(stream, &broker, &cfg, &token);
+                let _ = handle(stream, &broker, &cfg, &token, tls);
                 active.fetch_sub(1, Ordering::SeqCst);
             });
         }
@@ -278,13 +370,14 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Read and check the AUTH frame. Returns `false` (after telling the client, where possible)
-/// if the frame is missing, late, malformed or carries the wrong token.
-fn authenticate(s: &mut TcpStream, token: &[u8]) -> bool {
-    if s.set_read_timeout(Some(AUTH_TIMEOUT)).is_err() {
+/// if the frame is missing, late, malformed or carries the wrong token. On TLS connections the
+/// handshake happens inside this read, so it is bounded by the same timeout.
+fn authenticate(s: &mut Wire, token: &[u8]) -> bool {
+    if s.tcp().set_read_timeout(Some(AUTH_TIMEOUT)).is_err() {
         return false;
     }
     let frame = read_frame(s, MAX_AUTH_FRAME);
-    if s.set_read_timeout(None).is_err() {
+    if s.tcp().set_read_timeout(None).is_err() {
         return false;
     }
     let ok = match frame {
@@ -301,16 +394,36 @@ fn authenticate(s: &mut TcpStream, token: &[u8]) -> bool {
 }
 
 fn handle(
-    mut s: TcpStream,
+    stream: TcpStream,
+    broker: &Broker,
+    cfg: &ServerConfig,
+    token: &[u8],
+    tls: Option<Arc<TlsServerConfig>>,
+) -> Result<(), NetError> {
+    let mut wire = match tls {
+        None => Wire::Plain(stream),
+        Some(config) => {
+            let conn =
+                ServerConnection::new(config).map_err(|e| io::Error::other(e.to_string()))?;
+            Wire::ServerTls(Box::new(StreamOwned::new(conn, stream)))
+        }
+    };
+    let result = session(&mut wire, broker, cfg, token);
+    wire.close();
+    result
+}
+
+fn session(
+    s: &mut Wire,
     broker: &Broker,
     cfg: &ServerConfig,
     token: &[u8],
 ) -> Result<(), NetError> {
-    if !authenticate(&mut s, token) {
+    if !authenticate(s, token) {
         return Ok(());
     }
     loop {
-        let body = match read_frame(&mut s, cfg.max_frame)? {
+        let body = match read_frame(s, cfg.max_frame)? {
             Some(b) => b,
             None => return Ok(()),
         };
@@ -360,11 +473,11 @@ fn handle(
             OP_SUBSCRIBE => {
                 let topic = r.str8()?;
                 let from = r.u64()?;
-                return subscribe_loop(&mut s, broker, topic, from, cfg);
+                return subscribe_loop(s, broker, topic, from, cfg);
             }
             _ => protocol_error("unknown opcode"),
         };
-        write_frame(&mut s, &reply)?;
+        write_frame(s, &reply)?;
     }
 }
 
@@ -390,7 +503,7 @@ fn fetch_reply(broker: &Broker, topic: &str, from: u64, max: usize, max_frame: u
 }
 
 fn subscribe_loop(
-    s: &mut TcpStream,
+    s: &mut Wire,
     broker: &Broker,
     topic: &str,
     from: u64,
@@ -427,15 +540,37 @@ fn subscribe_loop(
 
 /// Blocking client for publishers and fetchers.
 pub struct Client {
-    stream: TcpStream,
+    stream: Wire,
     max_frame: usize,
 }
 
 impl Client {
-    /// Connect and authenticate with the pre-shared `token`, using the default frame limit.
+    /// Connect without encryption and authenticate with the pre-shared `token`, using the default
+    /// frame limit. Use [`Client::connect_tls`] unless the link is trusted.
     /// Fails with `NetError::Remote` (code `ERR_PROTOCOL`) if the server refuses the token.
     pub fn connect<A: ToSocketAddrs>(addr: A, token: &[u8]) -> Result<Client, NetError> {
-        let mut stream = TcpStream::connect(addr)?;
+        let tcp = TcpStream::connect(addr)?;
+        Client::open(Wire::Plain(tcp), token)
+    }
+
+    /// Connect over TLS, verify the server certificate for `server_name` against the config's
+    /// roots (see [`crate::tls::load_client_config`]), then authenticate with `token`.
+    pub fn connect_tls<A: ToSocketAddrs>(
+        addr: A,
+        server_name: ServerName<'static>,
+        tls: Arc<ClientConfig>,
+        token: &[u8],
+    ) -> Result<Client, NetError> {
+        let tcp = TcpStream::connect(addr)?;
+        let conn =
+            ClientConnection::new(tls, server_name).map_err(|e| io::Error::other(e.to_string()))?;
+        Client::open(
+            Wire::ClientTls(Box::new(StreamOwned::new(conn, tcp))),
+            token,
+        )
+    }
+
+    fn open(mut stream: Wire, token: &[u8]) -> Result<Client, NetError> {
         let max_frame = ServerConfig::default().max_frame;
         let mut req = vec![OP_AUTH];
         req.extend_from_slice(token);
@@ -546,7 +681,7 @@ fn check_ok(resp: Vec<u8>) -> Result<Vec<u8>, NetError> {
 
 /// Receiving end of a subscription connection.
 pub struct Subscriber {
-    stream: TcpStream,
+    stream: Wire,
     max_frame: usize,
 }
 

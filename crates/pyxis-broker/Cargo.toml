@@ -8,6 +8,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# TLS for the TCP front end. rustls has its default features (ring, aws-lc) turned off;
+# tpt-crypto-rustls supplies the crypto. Pinned by git revision until it is published.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+tpt-crypto-rustls = { git = "https://github.com/tpt-solutions/tpt-crypto-rustls", rev = "05f822a325421d35d98d51a4251ef5ead11b6614" }
 
 [dev-dependencies]
 pyxis-testkit = { path = "../pyxis-testkit" }

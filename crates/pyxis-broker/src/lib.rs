@@ -8,7 +8,7 @@
 //!   (publishers block when a subscriber falls behind).
 //! * [`net`]: length-prefixed TCP framing for remote publishers and subscribers.
 //!
-//! Zero external dependencies.
+//! Dependencies: TLS only (`rustls` with the tpt-crypto provider) for the TCP front end.
 
 #![forbid(unsafe_code)]
 
@@ -16,6 +16,7 @@ pub mod broker;
 pub mod crc32;
 pub mod log;
 pub mod net;
+pub mod tls;
 
 use std::fmt;
 use std::io;
