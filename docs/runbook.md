@@ -28,11 +28,11 @@ log, so a restart does not reopen a replay or motion gap.
 
 ## Docker
 
-The build needs the sibling `tpt-crypto-rustls` checkout, so the build context is the WIP folder
-that holds both repositories:
+The build fetches `tpt-crypto` and `tpt-crypto-rustls` from git at their pinned revisions, so run it from
+the repository root:
 
 ```text
-docker build -f tpt-pyxis/Dockerfile -t pyxis-ingest "C:/Programming/2 WIP"
+docker build -t pyxis-ingest .
 ```
 
 The image runs with TLS. Create a certificate chain and a PKCS#8 key (Ed25519, P-256 or P-384;

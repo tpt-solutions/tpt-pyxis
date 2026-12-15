@@ -92,8 +92,7 @@ in `docs/tpt-crypto-requirements.md`:
   `tpt-crypto-rustls` require it.
 
 TLS dependency chain for `pyxis-ingest`: `rustls` 0.23 (default features off, so no ring or
-aws-lc), `tpt-crypto-rustls` (path dependency to the sibling checkout, which is on the
-local `master` at `05f822a` and not yet pushed), and through it `tpt-crypto` crates (git), `rsa` 0.10
+aws-lc), `tpt-crypto-rustls` (git dependency pinned to `05f822a`, the tip of its pushed `master`), and through it `tpt-crypto` crates (git), `rsa` 0.10
 (verification only), `sha2` 0.11, `getrandom`. All pass `cargo deny` under this policy.
 
 Dev-only dependencies of `tpt-crypto-rustls` (`rustls-rustcrypto` and its older advisories) are
