@@ -19,6 +19,7 @@ import tpt.pyxis.Pyxis;
 import tpt.pyxis.Validator;
 import tpt.pyxis.log.OfflineLog;
 import tpt.pyxis.sensor.MockGnssSource;
+import tpt.pyxis.sensor.MockImuSource;
 import tpt.pyxis.sign.DeviceSigner;
 import tpt.pyxis.sign.KeystoreSigner;
 import tpt.pyxis.sign.TelemetryPayload;
@@ -26,9 +27,10 @@ import tpt.pyxis.sign.TelemetryPayload;
 /**
  * Foreground service that runs the telemetry pipeline in the background.
  *
- * <p>Once per second it takes a fix from {@link MockGnssSource}, checks it with {@link Validator}
- * (which calls the native QF_LRA checks), and for each accepted fix builds a signed UTP document
- * with the Keystore device key and appends it to the offline log. A persistent notification shows
+ * <p>Once per second it takes a fix from {@link MockGnssSource}, adds the acceleration from
+ * {@link MockImuSource}, checks it with {@link Validator} (which calls the native QF_LRA
+ * checks), and for each accepted fix builds a signed UTP document with the Keystore device key
+ * and appends it to the offline log. A persistent notification shows
  * the running totals. Logs go to the tag {@code PyxisService}.
  *
  * <p>The manifest must declare this service with {@code android:foregroundServiceType="location"}
@@ -55,6 +57,7 @@ public final class PyxisService extends Service {
 
     private final Validator validator = new Validator();
     private MockGnssSource source;
+    private MockImuSource imu;
     private Thread worker;
     private volatile boolean running;
 
@@ -75,7 +78,9 @@ public final class PyxisService extends Service {
         } else {
             startForeground(NOTIFICATION_ID, first);
         }
-        source = new MockGnssSource(SPOOF_EVERY, System.currentTimeMillis());
+        long origin = System.currentTimeMillis();
+        source = new MockGnssSource(SPOOF_EVERY, origin);
+        imu = new MockImuSource(origin);
         running = true;
         worker = new Thread(this::loop, "pyxis-telemetry");
         worker.start();
@@ -88,7 +93,8 @@ public final class PyxisService extends Service {
         long samples = 0;
         try {
             while (running) {
-                Pyxis.Sample fix = source.next();
+                Pyxis.Sample gnss = source.next();
+                Pyxis.Sample fix = imu.next().applyTo(gnss);
                 int reason = validator.accept(fix);
                 samples++;
 

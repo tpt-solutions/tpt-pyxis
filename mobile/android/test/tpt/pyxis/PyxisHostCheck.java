@@ -9,6 +9,8 @@ import tpt.pyxis.sign.DeviceSigner;
 import tpt.pyxis.sign.SoftwareSigner;
 import tpt.pyxis.sign.UtpCheck;
 import tpt.pyxis.sensor.MockGnssSource;
+import tpt.pyxis.sensor.MockImuSource;
+import tpt.pyxis.sensor.MockTrack;
 
 /**
  * Host-JVM check of the JNI bridge. Runs the same Pyxis wrapper the Android app uses, against
@@ -89,6 +91,34 @@ public final class PyxisHostCheck {
         check("mock track: 87 of 90 fixes accepted", validator.accepted() == 87);
         check("mock track: 3 injected jumps rejected as ImpliedSpeed (9)",
                 validator.rejected() == 3 && validator.reasonCount(9) == 3);
+
+        // The same track fused with the mock IMU, as the service does it.
+        Validator fused = new Validator();
+        MockGnssSource fusedGnss = new MockGnssSource(30, 0L);
+        MockImuSource fusedImu = new MockImuSource(0L);
+        for (int i = 0; i < 90; i++) {
+            fused.accept(fusedImu.next().applyTo(fusedGnss.next()));
+        }
+        check("mock track with IMU: 87 accepted, 3 jumps rejected as ImpliedSpeed (9)",
+                fused.accepted() == 87 && fused.reasonCount(9) == 3);
+
+        // The profile: speed stays within 10 to 25 m/s, returns to 10 at each 30 s cycle end,
+        // and the IMU reports the acceleration of the step that produced each speed.
+        boolean speedInRange = true;
+        for (long s = 0; s <= 90; s++) {
+            double speed = MockTrack.speedAt(s);
+            speedInRange &= speed >= 10.0 - 1e-9 && speed <= 25.0 + 1e-9;
+        }
+        check("mock profile: speed stays between 10 and 25 m/s", speedInRange);
+        check("mock profile: speed returns to 10 m/s after each 30 s cycle",
+                Math.abs(MockTrack.speedAt(30) - 10.0) < 1e-9 && Math.abs(MockTrack.speedAt(60) - 10.0) < 1e-9);
+        check("mock profile: speed rises by 15 m/s over the first 10 s",
+                Math.abs(MockTrack.speedAt(10) - 25.0) < 1e-9);
+        boolean imuMatches = true;
+        for (long s = 1; s <= 90; s++) {
+            imuMatches &= Math.abs(MockTrack.speedAt(s) - MockTrack.speedAt(s - 1) - MockTrack.accelAt(s)) < 1e-9;
+        }
+        check("mock profile: each IMU acceleration matches the speed change it produced", imuMatches);
 
         // A rejected fix must not become the baseline: the next good fix is still accepted.
         Validator after = new Validator();
