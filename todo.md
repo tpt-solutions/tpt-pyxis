@@ -34,34 +34,34 @@ Replacements for Apache-2.0 items:
 ## Phase 0: Design & Foundation
 
 ### 0.1 Foundation & Licensing
-- [ ] Create monorepo layout: `Cargo.toml` workspace, `crates/pyxis-core`, `crates/pyxis-ingest`, `crates/pyxis-broker`, `mobile/android`, `mobile/ios`, `firmware/`, `docs/`
-- [ ] Add `LICENSE-MIT` and `LICENSE-APACHE` with TPT Solutions copyright. Add the dual-license header to all source files.
-- [ ] Add `README.md` with project overview, license statement, and inbound policy
-- [ ] Write `deny.toml`: allow MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016, Unlicense. Deny Apache-2.0 alone. Dual MIT OR Apache-2.0 passes only through the MIT clause (O1).
+- [x] Create monorepo layout: `Cargo.toml` workspace, `crates/pyxis-core`, `crates/pyxis-ingest`, `crates/pyxis-broker`, `mobile/android`, `mobile/ios`, `firmware/`, `docs/`
+- [x] Add `LICENSE-MIT` and `LICENSE-APACHE` with TPT Solutions copyright. Add the dual-license header to all source files.
+- [x] Add `README.md` with project overview, license statement, and inbound policy
+- [x] Write `deny.toml`: allow MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016, Unlicense. Deny Apache-2.0 alone. Dual MIT OR Apache-2.0 passes only through the MIT clause (O1). *Written. The licence check is red until O5 (Unicode-3.0) is decided.*
 - [x] Check licences of tpt-math-exact and tpt-math-linalg-fixed (0.2.0). Both MIT OR Apache-2.0, as are their runtime deps (num-bigint, num-integer, num-traits, tpt-math-numeric). Checked on crates.io metadata 2026-12-15. Still to do: confirm LICENSE files in the repo, and run cargo-deny on the resolved graph.
-- [ ] Check the licence and transitive deps of `tpt-crypto` and its crates (tpt-crypto-sig, tpt-crypto-curve, tpt-crypto-hash, tpt-crypto-aead) against policy, then record the result in `docs/licensing.md`
-- [ ] Add `cargo deny check` to CI and make it block merges
-- [ ] Audit the license of every build tool and platform dependency. Record each decision in `docs/licensing.md`. Build tools: Gradle (Apache-2.0), Xcode, Rust toolchain, Android NDK. Permitted as dev-only tools (O3). Add a CI check that none of them is packaged into a shipped artefact.
-- [ ] Set up CI (format, clippy, tests, cargo-deny) for the Rust workspace
-- [ ] Implement the basic QF_LRA constraint checker in `pyxis-core`: max speed, max acceleration, timestamp delta bounds, coordinate range, altitude range
-- [ ] Custom property-test runner (xorshift PRNG, shrinking for integers and floats) in a `pyxis-testkit` crate. No external test-framework dependency.
+- [ ] Check the licence and transitive deps of `tpt-crypto` and its crates (tpt-crypto-sig, tpt-crypto-curve, tpt-crypto-hash, tpt-crypto-aead) against policy, then record the result in `docs/licensing.md` *Not done: tpt-crypto crates are not published on crates.io (404, 2026-12-15).*
+- [ ] Add `cargo deny check` to CI and make it block merges *CI step exists but is red until O5 is decided.*
+- [ ] Audit the license of every build tool and platform dependency. Record each decision in `docs/licensing.md`. Build tools: Gradle (Apache-2.0), Xcode, Rust toolchain, Android NDK. Permitted as dev-only tools (O3). Add a CI check that none of them is packaged into a shipped artefact. *Partly recorded in docs/licensing.md from general knowledge. Licence texts still need confirming, and the CI check that nothing ships is not written.*
+- [x] Set up CI (format, clippy, tests, cargo-deny) for the Rust workspace *Workflow in `.github/workflows/ci.yml`. The deny job is red until O5 is decided.*
+- [x] Implement the basic QF_LRA constraint checker in `pyxis-core`: max speed, max acceleration, timestamp delta bounds, coordinate range, altitude range
+- [x] Custom property-test runner (xorshift PRNG, shrinking for integers and floats) in a `pyxis-testkit` crate. No external test-framework dependency.
 
 ### 0.2 Core Math Engine
-- [ ] NMEA 0183 parser: GGA, RMC, VTG, GSA (for HDOP), with checksum validation. Hand-written, or `nom` (MIT).
-- [ ] Binary UBX parser stub (u-blox), so the spec's GNSS target is covered
-- [ ] Haversine distance (`libm` for trig, MIT)
-- [ ] Vincenty distance, with a tolerance test against known geodesic pairs
-- [ ] 1D Kalman filter for speed and altitude
-- [ ] 2D Kalman filter for GNSS position + IMU acceleration fusion
-- [ ] Spoofing risk scorer, initial heuristic (jump detection, HDOP, speed/heading consistency). Output fills `validation.spoofing_risk_score`.
-- [ ] Ed25519 signing of validated telemetry bundles. Evaluate `tpt-crypto-sig` (Ed25519) against `ed25519-dalek` (BSD-3-Clause), and prefer `tpt-crypto` for the same primitives if it passes review. Do not roll our own Ed25519. Verify the transitive dependency list against policy (O1).
-- [ ] Custom SHA-512 is not needed. Confirm the hash used by Ed25519 comes from an allowed crate (O1).
-- [ ] Custom UTP JSON encoder and decoder matching spec section 4. Strict parsing with size limits and rejection of unknown or duplicate keys.
-- [ ] Keep `pyxis-core` `no_std` compatible where feasible. Add a CI build for `thumbv7em-none-eabihf` or the ESP32 target.
-- [ ] Test vectors: recorded NMEA sentences, simulated IMU traces, and known spoofing patterns
+- [x] NMEA 0183 parser: GGA, RMC, VTG, GSA (for HDOP), with checksum validation. Hand-written, or `nom` (MIT).
+- [x] Binary UBX parser stub (u-blox), so the spec's GNSS target is covered
+- [x] Haversine distance (`libm` for trig, MIT)
+- [x] Vincenty distance, with a tolerance test against known geodesic pairs
+- [x] 1D Kalman filter for speed and altitude
+- [x] 2D Kalman filter for GNSS position + IMU acceleration fusion
+- [x] Spoofing risk scorer, initial heuristic (jump detection, HDOP, speed/heading consistency). Output fills `validation.spoofing_risk_score`.
+- [ ] Ed25519 signing of validated telemetry bundles. Evaluate `tpt-crypto-sig` (Ed25519) against `ed25519-dalek` (BSD-3-Clause), and prefer `tpt-crypto` for the same primitives if it passes review. Do not roll our own Ed25519. Verify the transitive dependency list against policy (O1). *Signing and verification done with ed25519-dalek 3.x (fallback). tpt-crypto not evaluable. O5 pending.*
+- [x] Custom SHA-512 is not needed. Confirm the hash used by Ed25519 comes from an allowed crate (O1). *Ed25519 hash is `sha2` 0.11.3, used under its MIT clause.*
+- [x] Custom UTP JSON encoder and decoder matching spec section 4. Strict parsing with size limits and rejection of unknown or duplicate keys.
+- [x] Keep `pyxis-core` `no_std` compatible where feasible. Add a CI build for `thumbv7em-none-eabihf` or the ESP32 target.
+- [x] Test vectors: recorded NMEA sentences, simulated IMU traces, and known spoofing patterns *NMEA: published sentences. IMU and spoofing traces are synthetic; no recorded field traces yet.*
 
 ### 0.3 Mobile SDK Prototype
-- [ ] C ABI layer for `pyxis-core`: a hand-written header (`pyxis.h`) and a `#[no_mangle] extern "C"` API. A CI test checks the header matches the Rust symbols.
+- [x] C ABI layer for `pyxis-core`: a hand-written header (`pyxis.h`) and a `#[no_mangle] extern "C"` API. A CI test checks the header matches the Rust symbols.
 - [ ] Android: JNI bridge written by hand in `mobile/android/native`, built with the NDK
 - [ ] Android: Java wrapper using the platform API only (no Kotlin runtime, no AndroidX). Gradle module, build, and test on an emulator.
 - [ ] Android: background foreground-service with a persistent notification (platform `android.app` APIs)
@@ -75,27 +75,27 @@ Replacements for Apache-2.0 items:
 - [ ] Device key generation and secure storage (Android Keystore, iOS Keychain). Enrolment stub.
 
 ### 0.4 Ingestion Service and Internal Broker
-- [ ] `pyxis-broker`: append-only log per topic, with segment files, CRC per record, and fsync policy
-- [ ] `pyxis-broker`: consumer offsets, replay from offset, retention policy
-- [ ] `pyxis-broker`: in-process fan-out to subscribers, with backpressure
-- [ ] `pyxis-broker`: network front end over TCP (custom framing) for remote publishers and subscribers
-- [ ] `pyxis-broker`: unit tests for crash recovery (truncated segment, partial write) and replay
-- [ ] `pyxis-ingest`: custom RFC 6455 WebSocket server on std::net. Includes the SHA-1 and Base64 needed for the handshake, each with test vectors from the RFC.
-- [ ] `pyxis-ingest`: request limits (frame size, connection count, handshake timeout) to resist resource exhaustion
+- [x] `pyxis-broker`: append-only log per topic, with segment files, CRC per record, and fsync policy
+- [x] `pyxis-broker`: consumer offsets, replay from offset, retention policy
+- [x] `pyxis-broker`: in-process fan-out to subscribers, with backpressure
+- [x] `pyxis-broker`: network front end over TCP (custom framing) for remote publishers and subscribers
+- [x] `pyxis-broker`: unit tests for crash recovery (truncated segment, partial write) and replay
+- [x] `pyxis-ingest`: custom RFC 6455 WebSocket server on std::net. Includes the SHA-1 and Base64 needed for the handshake, each with test vectors from the RFC.
+- [x] `pyxis-ingest`: request limits (frame size, connection count, handshake timeout) to resist resource exhaustion
 - [ ] Deployment: TLS on the `pyxis-ingest` WebSocket and broker TCP front ends, served by rustls with the `tpt-crypto` provider (see O4). No nginx or other proxy layer.
-- [ ] `pyxis-ingest`: verify the Ed25519 signature against the enrolled device key registry
-- [ ] `pyxis-ingest`: run `pyxis-core` QF_LRA constraints on every payload. Reject with a reason code.
-- [ ] `pyxis-ingest`: publish accepted payloads to the broker topic `telemetry.validated`
-- [ ] `pyxis-ingest`: deduplication by (device_id, timestamp_utc)
-- [ ] Device enrolment registry (storage choice to be decided in Phase 0.4 design)
-- [ ] Load test: target throughput and latency numbers written into `docs/performance.md`
+- [x] `pyxis-ingest`: verify the Ed25519 signature against the enrolled device key registry
+- [x] `pyxis-ingest`: run `pyxis-core` QF_LRA constraints on every payload. Reject with a reason code.
+- [x] `pyxis-ingest`: publish accepted payloads to the broker topic `telemetry.validated`
+- [x] `pyxis-ingest`: deduplication by (device_id, timestamp_utc)
+- [x] Device enrolment registry (storage choice to be decided in Phase 0.4 design) *Decided: text file, loaded at start-up (decision D4).*
+- [x] Load test: target throughput and latency numbers written into `docs/performance.md` *Loopback, one host, see docs/performance.md. No target is set yet; the spec does not give one.*
 
 ### 0.5 Ecosystem Hookup
 - [ ] `tpt-ruc-nz`: replace standalone NMEA and Haversine code with `pyxis-core` as a dependency
 - [ ] `tpt-ruc-nz`: regression test that RUC distance matches the old implementation within tolerance
-- [ ] `docs/integration/tpt-ruc-nz.md`: integration path
-- [ ] `docs/integration/tpt-transport.md`: integration path. Consumer subscribes to `telemetry.validated`. PHP backend stops parsing raw GPS.
-- [ ] Phase 0 exit review: check every spec section 7 deliverable against the code and docs
+- [x] `docs/integration/tpt-ruc-nz.md`: integration path *Path documented. Code change is in the other repository.*
+- [x] `docs/integration/tpt-transport.md`: integration path. Consumer subscribes to `telemetry.validated`. PHP backend stops parsing raw GPS. *Path documented, including the transport choice. Code change is in the other repository.*
+- [x] Phase 0 exit review: check every spec section 7 deliverable against the code and docs *Review written. Exit is gated: see gaps in docs/phase0-review.md.*
 
 ---
 
@@ -155,3 +155,4 @@ Replacements for Apache-2.0 items:
 - [x] **O2: TLS.** Resolved: nginx terminates TLS in front of the ingest service, bound to loopback. Custom TLS and rustls are not used.
 - [x] **O4: TLS path.** Resolved: rustls with a `tpt-crypto` CryptoProvider, chosen over nginx on LibreSSL. Gaps: `tpt-crypto-rustls` is client-only today, and both it and `tpt-crypto` are unaudited. Gated by the Phase 1 audit task.
 - [x] **O3: Build tools and platform SDKs.** Resolved: permitted if used only for development, and never shipped in a runtime artefact.
+- [ ] **O5: Unicode-3.0 for build-time crates.** Open. `ed25519-dalek` 3.x pulls `unicode-ident` 1.0.27 (`(MIT OR Apache-2.0) AND Unicode-3.0`) through its proc-macro chain. Unicode-3.0 is not on the inbound list. Choose: (a) add Unicode-3.0 to the allow list in this file, `deny.toml` and README, or (b) drop the Ed25519 dependency. Until this is decided, `cargo deny check licenses` and the CI deny job fail. See docs/licensing.md.
