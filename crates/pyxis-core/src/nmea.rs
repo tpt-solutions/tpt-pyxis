@@ -133,10 +133,12 @@ pub fn parse(line: &str) -> Result<Sentence<'_>, NmeaError> {
     }
     let fields = &fields[..n];
     let address = fields[0];
-    if address.len() < 3 {
-        return Err(NmeaError::BadField("address"));
-    }
-    let kind = &address[address.len() - 3..];
+    // Use get(): a multi-byte character at the cut would make a plain slice panic.
+    let kind = address
+        .len()
+        .checked_sub(3)
+        .and_then(|i| address.get(i..))
+        .ok_or(NmeaError::BadField("address"))?;
     Ok(match kind {
         "GGA" => Sentence::Gga(parse_gga(fields)?),
         "RMC" => Sentence::Rmc(parse_rmc(fields)?),
@@ -388,6 +390,14 @@ mod tests {
         let body = "GPZDA,123519,23,03,1994,00,00";
         let full = std::format!("${body}*{:02X}", checksum(body));
         assert_eq!(parse(&full), Ok(Sentence::Other("ZDA")));
+    }
+
+    #[test]
+    fn multibyte_address_does_not_panic() {
+        // Found by the randomised parser test. A cut inside a 2-byte character must be an error.
+        let body = "\u{e9}\u{e9}";
+        let full = std::format!("${body}*{:02X}", checksum(body));
+        assert!(matches!(parse(&full), Err(NmeaError::BadField("address"))));
     }
 
     #[test]
