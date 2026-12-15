@@ -11,7 +11,7 @@ Status on 2026-12-16 (updated after the local clones were available):
 - The tpt-crypto baseline passes: `cargo test --workspace --all-features`, 94 tests, 0 failed.
 - Against pyxis's `deny.toml`, the tpt-crypto core crates pass the licence check. The failures
   come from `tpt-crypto-examples`, which pulls in rustls (ISC).
-- Server-side TLS now exists in `tpt-crypto-rustls` (branch `server-signing`, commit `05f822a`),
+- Server-side TLS now exists in `tpt-crypto-rustls` (local `master`, commit `05f822a`),
   for Ed25519, P-256 and P-384 keys. Items 3 and 4 below are done, except RSA.
 
 ## Blocking: pyxis cannot turn on TLS until these hold
@@ -28,7 +28,7 @@ Status on 2026-12-16 (updated after the local clones were available):
    policy. Every transitive dependency must also pass `cargo deny check`. Record the result in
    `docs/licensing.md`.
 
-3. **Server-side handshake in `tpt-crypto-rustls`.** Done on branch `server-signing`
+3. **Server-side handshake in `tpt-crypto-rustls`.** Done on local `master` (`05f822a`)
    (commit `05f822a`): the provider loads PKCS#8 keys and signs. Not merged or published.
 
 4. **TLS 1.2 minimum, TLS 1.3 preferred.** The provider must refuse TLS 1.0 and 1.1. It should
