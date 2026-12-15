@@ -1,0 +1,100 @@
+Design Specification: tpt-pyxis
+Project Name: tpt-pyxis
+Maintainer: TPT Solutions
+Status: Phase 0 (Design & Foundation)
+License: MIT OR Apache-2.0 (Outbound) | Strict Inbound Dependency Policy: MIT, BSD, Zlib, or zero-dependency crates only. Absolutely no Apache-2.0 inbound dependencies.
+1. Executive Summary
+tpt-pyxis is a device-agnostic, formally verified spatial telemetry framework. It ingests raw GNSS and IMU data from either dedicated hardware (e.g., ESP32 trackers) or mobile devices (Android/iOS), fuses and validates the data using pure Rust math, and outputs a cryptographically signed, high-integrity telemetry stream.
+It serves as the central nervous system for TPT’s spatial stack, directly feeding verified location data into tpt-ruc-nz (for accurate distance/RUC estimation) and tpt-transport (for real-time municipal fleet tracking), eliminating the need for fragmented, legacy GPS parsing logic across the ecosystem.
+2. Core Principles
+Zero Supply Chain Risk: Inbound dependencies are strictly limited to MIT, BSD, Zlib, or zero-dependency crates. No Apache-2.0 licensed crates are permitted in the dependency tree. Enforced via cargo-deny.
+Device Agnosticism: The core mathematical and verification logic is identical regardless of the data source. The framework abstracts the hardware/mobile boundary.
+Formal Verifiability: All telemetry payloads must satisfy strict Quantifier-Free Linear Real Arithmetic (QF_LRA) constraints (e.g., physical limits on velocity, acceleration, and timestamp deltas) before being accepted by the backend.
+Offline-First & Resilient: Mobile and edge nodes must buffer, compress, and locally validate data during network outages, syncing seamlessly upon reconnection.
+Vertical Integration: Pure Rust replacements for scientific/data stacks, avoiding heavy third-party SDKs or bloated telemetry platforms like Traccar.
+3. System Architecture
+3.1 tpt-pyxis-core (The Substrate)
+Language: Pure Rust (no_std compatible where feasible).
+Responsibilities:
+NMEA / binary payload parsing.
+Sensor fusion (lightweight Kalman filtering or factor graphs for GNSS + IMU).
+QF_LRA constraint validation (e.g., rejecting coordinates that imply physically impossible acceleration).
+Haversine/Vincenty distance calculation.
+Cryptographic signing of validated telemetry bundles.
+Dependencies: Strictly nom (MIT), libm (MIT), or custom zero-dependency implementations.
+3.2 tpt-pyxis-mobile (Edge SDK)
+Language: Rust core wrapped via UniFFI for Kotlin (Android) and Swift (iOS).
+Responsibilities:
+OS-level background execution management (handling battery optimization bypasses).
+High-frequency IMU (accelerometer/gyroscope) and GNSS sensor polling.
+Local offline caching (SQLite or custom append-only log).
+Network synchronization with tpt-pyxis-ingest.
+3.3 tpt-pyxis-firmware (Hardware Reference)
+Language: Pure Rust (no_std) or minimal C.
+Target: ESP32 / ARM Cortex-M microcontrollers.
+Responsibilities:
+Direct UART/SPI ingestion from GNSS modules (e.g., u-blox).
+Lightweight packet framing and transmission via MQTT or HTTP over cellular/Wi-Fi.
+Drop-in replacement for the planned ESP32 node in tpt-ruc-nz.
+3.4 tpt-pyxis-ingest (Backend)
+Language: Go (for high-concurrency microservices) or Async Rust (tokio).
+Responsibilities:
+Statelessly accepting high-volume WebSocket/MQTT streams.
+Verifying the cryptographic signature and QF_LRA contracts of incoming payloads.
+Pushing validated, clean telemetry to a message broker (e.g., NATS or Redis Streams) for downstream consumers.
+4. Unified Telemetry Protocol (UTP)
+To ensure device agnosticism, all data sources must emit a standardized, validated payload. The backend does not care how the data was gathered, only that it meets the contract.
+{
+  "device_id": "uuid-or-mac",
+  "device_type": "mobile_ios" | "esp32_tracker",
+  "timestamp_utc": 1702648200123,
+  "position": {
+    "lat": -36.8485,
+    "lon": 174.7633,
+    "alt_m": 12.4,
+    "hdop": 1.2
+  },
+  "kinematics": {
+    "speed_ms": 14.5,
+    "heading_deg": 270.1,
+    "accel_ms2": 0.8
+  },
+  "validation": {
+    "qf_lra_passed": true,
+    "spoofing_risk_score": 0.02
+  },
+  "signature": "ed25519_hex_string"
+}
+
+Note: Binary Protobuf or MessagePack equivalents will be used for low-bandwidth ESP32 transmissions.
+5. Dependency & Licensing Strategy
+To maintain absolute supply chain control, the following rules are hardcoded into the repository:
+cargo-deny Configuration: A strict deny.toml will reject any crate with an Apache-2.0 license. Only MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016, or Unlicense are permitted.
+Audit Trail: All third-party crates must be reviewed for transitive Apache dependencies. If a critical crate is dual-licensed (MIT OR Apache-2.0), cargo-deny will be configured to accept it only under the MIT clause.
+Zero-Dependency Preference: Core math (trigonometry, distance calculations) will prefer custom, audited implementations or ultra-minimal crates (e.g., libm) over heavy geospatial libraries like geo or proj if they introduce unacceptable dependency bloat.
+6. Ecosystem Integration
+Integration with tpt-ruc-nz
+Current State: tpt-ruc-nz has a working Rust core for NMEA parsing and Haversine distance, but lacks advanced sensor fusion and spoofing detection.
+Future State: tpt-ruc-nz deprecates its standalone NMEA parsing in favor of importing tpt-pyxis-core. The ESP32 firmware in tpt-ruc-nz is replaced by tpt-pyxis-firmware. RUC distance calculations are now based on formally verified kinematic data, significantly improving accuracy for off-road deduction claims.
+Integration with tpt-transport
+Current State: tpt-transport relies on a PHP/PostgreSQL backend for GPS fleet tracking, which is not optimized for high-frequency, real-time telemetry ingestion.
+Future State: tpt-transport acts purely as a downstream consumer. It subscribes to the validated telemetry stream from tpt-pyxis-ingest (via NATS/Redis). The PHP backend no longer parses raw GPS data; it only receives clean, verified, deduplicated location updates, drastically reducing database load and improving real-time map rendering for the passenger/driver PWAs.
+7. Phase 0 / MVP Roadmap
+Phase
+Milestone
+Deliverable
+0.1
+Foundation & Licensing
+Initialize repo, configure cargo-deny (strict MIT/BSD/Zlib only), implement basic QF_LRA constraint checker in pure Rust.
+0.2
+Core Math Engine
+Implement NMEA parsing, Haversine/Vincenty, and a lightweight 1D/2D Kalman filter for GNSS+IMU fusion in tpt-pyxis-core.
+0.3
+Mobile SDK Prototype
+UniFFI bindings for Android. Build a minimal background service that reads mock GNSS/IMU data, runs it through the core, and outputs a signed JSON payload.
+0.4
+Ingestion Service
+Build tpt-pyxis-ingest in Go/Rust. Accept WebSocket connections, verify signatures/constraints, and publish to a local NATS topic.
+0.5
+Ecosystem Hookup
+Modify tpt-ruc-nz to consume the tpt-pyxis-core distance calculations. Document the integration path for tpt-transport.

@@ -1,0 +1,61 @@
+# Rust build output
+/target/
+**/target/
+# Keep Cargo.lock: this is a workspace with binaries (ingest, broker)
+# Fuzzing artefacts
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+
+# Android build output and local config
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/
+mobile/android/local.properties
+mobile/android/.idea/
+*.apk
+*.aab
+*.ndk-build
+
+# iOS / Xcode build output
+mobile/ios/build/
+mobile/ios/DerivedData/
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
+
+# Firmware build output
+firmware/target/
+*.bin
+*.elf
+*.hex
+
+# Secrets and keys: never commit device or signing keys
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets/
+keys/
+
+# Logs and local data
+*.log
+*.db
+*.sqlite
+*.sqlite3
+/data/
+/var/
+
+# Editors and OS files
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

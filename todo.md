@@ -1,0 +1,157 @@
+# tpt-pyxis TODO
+
+Maintainer: TPT Solutions
+License: MIT OR Apache-2.0 (outbound)
+Inbound policy: MIT, BSD-2/3-Clause, Zlib, Unicode-DFS-2016, Unlicense, or zero-dependency crates only. No Apache-2.0-only code, dependencies, or infrastructure, and no exceptions. Apache-licensed third-party libraries are replaced with custom internals. Dual MIT OR Apache-2.0 crates are accepted under the MIT clause only (confirmed, O1).
+Build tools (Gradle, Android SDK/NDK, Xcode, Rust toolchain) are permitted for development only and must not ship in any runtime artefact (confirmed, O3).
+
+Decisions locked in:
+- Monorepo, one Cargo workspace (core, broker, ingest, mobile, firmware)
+- Ingest service in Rust, on std threads with custom networking (no tokio)
+- Phase 0 wire format is JSON (UTP section 4), using a custom encoder and decoder. Binary (Protobuf or MessagePack) comes in Phase 2.
+- Phase 0 mobile covers both Android and iOS. Bindings are custom (C ABI and JNI), not UniFFI.
+- QF_LRA checks in Phase 0 are Rust runtime checks with custom property tests. SMT proofs come in Phase 3.
+- Firmware is pure Rust no_std (esp-hal / embassy, see O1)
+- Broker is an internal durable log with fan-out, written in Rust. NATS and Redis are not used.
+- Ed25519 signing keys are per device, provisioned at enrolment. Ingest verifies against a registry of enrolled device public keys.
+
+Replacements for Apache-2.0 items:
+
+| Originally planned | Status | Replacement |
+|---|---|---|
+| UniFFI (MPL-2.0 / Apache-2.0 tooling) | Removed | Hand-written C ABI header for Swift. Hand-written JNI functions for Android. |
+| `jni` crate (MIT OR Apache-2.0) | Removed | Custom JNI declarations in `mobile/android/native` |
+| cbindgen (MPL-2.0) | Removed | Header written by hand and checked by a CI test |
+| Kotlin stdlib, AndroidX (Apache-2.0) | Removed | Java wrapper using the Android platform API only. No AndroidX, no Kotlin runtime. |
+| Swift packages from third parties | Removed | Apple platform frameworks only |
+| tokio, tungstenite (MIT OR Apache-2.0) | Removed | std::net + threads, custom RFC 6455 WebSocket framing, custom SHA-1 and Base64 for the handshake |
+| serde, serde_json (MIT OR Apache-2.0) | Removed | Custom JSON encoder and decoder for the fixed UTP schema |
+| proptest / quickcheck (MIT OR Apache-2.0) | Removed | Custom property-test runner on a xorshift PRNG |
+| nginx TLS proxy | Removed | rustls (dual MIT OR Apache-2.0, allowed under O1) with a `tpt-crypto` CryptoProvider. No C TLS library. |
+
+---
+
+## Phase 0: Design & Foundation
+
+### 0.1 Foundation & Licensing
+- [ ] Create monorepo layout: `Cargo.toml` workspace, `crates/pyxis-core`, `crates/pyxis-ingest`, `crates/pyxis-broker`, `mobile/android`, `mobile/ios`, `firmware/`, `docs/`
+- [ ] Add `LICENSE-MIT` and `LICENSE-APACHE` with TPT Solutions copyright. Add the dual-license header to all source files.
+- [ ] Add `README.md` with project overview, license statement, and inbound policy
+- [ ] Write `deny.toml`: allow MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016, Unlicense. Deny Apache-2.0 alone. Dual MIT OR Apache-2.0 passes only through the MIT clause (O1).
+- [x] Check licences of tpt-math-exact and tpt-math-linalg-fixed (0.2.0). Both MIT OR Apache-2.0, as are their runtime deps (num-bigint, num-integer, num-traits, tpt-math-numeric). Checked on crates.io metadata 2026-12-15. Still to do: confirm LICENSE files in the repo, and run cargo-deny on the resolved graph.
+- [ ] Check the licence and transitive deps of `tpt-crypto` and its crates (tpt-crypto-sig, tpt-crypto-curve, tpt-crypto-hash, tpt-crypto-aead) against policy, then record the result in `docs/licensing.md`
+- [ ] Add `cargo deny check` to CI and make it block merges
+- [ ] Audit the license of every build tool and platform dependency. Record each decision in `docs/licensing.md`. Build tools: Gradle (Apache-2.0), Xcode, Rust toolchain, Android NDK. Permitted as dev-only tools (O3). Add a CI check that none of them is packaged into a shipped artefact.
+- [ ] Set up CI (format, clippy, tests, cargo-deny) for the Rust workspace
+- [ ] Implement the basic QF_LRA constraint checker in `pyxis-core`: max speed, max acceleration, timestamp delta bounds, coordinate range, altitude range
+- [ ] Custom property-test runner (xorshift PRNG, shrinking for integers and floats) in a `pyxis-testkit` crate. No external test-framework dependency.
+
+### 0.2 Core Math Engine
+- [ ] NMEA 0183 parser: GGA, RMC, VTG, GSA (for HDOP), with checksum validation. Hand-written, or `nom` (MIT).
+- [ ] Binary UBX parser stub (u-blox), so the spec's GNSS target is covered
+- [ ] Haversine distance (`libm` for trig, MIT)
+- [ ] Vincenty distance, with a tolerance test against known geodesic pairs
+- [ ] 1D Kalman filter for speed and altitude
+- [ ] 2D Kalman filter for GNSS position + IMU acceleration fusion
+- [ ] Spoofing risk scorer, initial heuristic (jump detection, HDOP, speed/heading consistency). Output fills `validation.spoofing_risk_score`.
+- [ ] Ed25519 signing of validated telemetry bundles. Evaluate `tpt-crypto-sig` (Ed25519) against `ed25519-dalek` (BSD-3-Clause), and prefer `tpt-crypto` for the same primitives if it passes review. Do not roll our own Ed25519. Verify the transitive dependency list against policy (O1).
+- [ ] Custom SHA-512 is not needed. Confirm the hash used by Ed25519 comes from an allowed crate (O1).
+- [ ] Custom UTP JSON encoder and decoder matching spec section 4. Strict parsing with size limits and rejection of unknown or duplicate keys.
+- [ ] Keep `pyxis-core` `no_std` compatible where feasible. Add a CI build for `thumbv7em-none-eabihf` or the ESP32 target.
+- [ ] Test vectors: recorded NMEA sentences, simulated IMU traces, and known spoofing patterns
+
+### 0.3 Mobile SDK Prototype
+- [ ] C ABI layer for `pyxis-core`: a hand-written header (`pyxis.h`) and a `#[no_mangle] extern "C"` API. A CI test checks the header matches the Rust symbols.
+- [ ] Android: JNI bridge written by hand in `mobile/android/native`, built with the NDK
+- [ ] Android: Java wrapper using the platform API only (no Kotlin runtime, no AndroidX). Gradle module, build, and test on an emulator.
+- [ ] Android: background foreground-service with a persistent notification (platform `android.app` APIs)
+- [ ] Android: battery optimisation handling (exemption request flow, Doze behaviour notes)
+- [ ] Android: mock GNSS and IMU source feeding the core
+- [ ] iOS: Swift wrapper calling the C header through a module map. Apple frameworks only, no SwiftPM third-party packages.
+- [ ] iOS: background location and motion handling, with the required entitlements
+- [ ] iOS: mock GNSS and IMU source feeding the core
+- [ ] Both platforms: write a signed JSON UTP payload from the mock source
+- [ ] Both platforms: local append-only log for offline buffering (basic, no sync yet). Reuse the broker's log format where practical.
+- [ ] Device key generation and secure storage (Android Keystore, iOS Keychain). Enrolment stub.
+
+### 0.4 Ingestion Service and Internal Broker
+- [ ] `pyxis-broker`: append-only log per topic, with segment files, CRC per record, and fsync policy
+- [ ] `pyxis-broker`: consumer offsets, replay from offset, retention policy
+- [ ] `pyxis-broker`: in-process fan-out to subscribers, with backpressure
+- [ ] `pyxis-broker`: network front end over TCP (custom framing) for remote publishers and subscribers
+- [ ] `pyxis-broker`: unit tests for crash recovery (truncated segment, partial write) and replay
+- [ ] `pyxis-ingest`: custom RFC 6455 WebSocket server on std::net. Includes the SHA-1 and Base64 needed for the handshake, each with test vectors from the RFC.
+- [ ] `pyxis-ingest`: request limits (frame size, connection count, handshake timeout) to resist resource exhaustion
+- [ ] Deployment: TLS on the `pyxis-ingest` WebSocket and broker TCP front ends, served by rustls with the `tpt-crypto` provider (see O4). No nginx or other proxy layer.
+- [ ] `pyxis-ingest`: verify the Ed25519 signature against the enrolled device key registry
+- [ ] `pyxis-ingest`: run `pyxis-core` QF_LRA constraints on every payload. Reject with a reason code.
+- [ ] `pyxis-ingest`: publish accepted payloads to the broker topic `telemetry.validated`
+- [ ] `pyxis-ingest`: deduplication by (device_id, timestamp_utc)
+- [ ] Device enrolment registry (storage choice to be decided in Phase 0.4 design)
+- [ ] Load test: target throughput and latency numbers written into `docs/performance.md`
+
+### 0.5 Ecosystem Hookup
+- [ ] `tpt-ruc-nz`: replace standalone NMEA and Haversine code with `pyxis-core` as a dependency
+- [ ] `tpt-ruc-nz`: regression test that RUC distance matches the old implementation within tolerance
+- [ ] `docs/integration/tpt-ruc-nz.md`: integration path
+- [ ] `docs/integration/tpt-transport.md`: integration path. Consumer subscribes to `telemetry.validated`. PHP backend stops parsing raw GPS.
+- [ ] Phase 0 exit review: check every spec section 7 deliverable against the code and docs
+
+---
+
+## Phase 1: Production Hardening
+
+- [ ] Add a server-side TLS 1.3 (and 1.2) provider to `tpt-crypto-rustls`. Today it is client-only (O4).
+- [ ] TLS hardening for the ingest and broker front ends: TLS 1.2 minimum, certificate renewal process, HSTS on the HTTP upgrade path
+- [ ] Record the TLS dependency chain (rustls, the tpt-crypto provider, and their transitive deps) in `docs/licensing.md`
+- [ ] External audit of `tpt-crypto` and `tpt-crypto-rustls` before any production traffic. Both READMEs say they are unaudited reference code.
+- [ ] Write our own `deny.toml`, stricter than the tpt-crypto one. That file allows Apache-2.0 alone, which our policy forbids.
+- [ ] Mobile offline sync: buffer, compress, validate during outages, sync on reconnect
+- [ ] Log compression for offline buffers (custom, zero-dependency)
+- [ ] Key rotation and device revocation
+- [ ] Observability: metrics, structured logs, health endpoints for ingest and broker (custom, no external crates)
+- [ ] Security review of signing, enrolment, the custom WebSocket, JSON parser, and broker network front end
+- [ ] Fuzz testing: NMEA parser, UBX parser, UTP JSON decoder, WebSocket framing, broker segment reader
+- [ ] Deployment: container images and runbook
+- [ ] Documentation pass across all crates
+
+## Phase 2: Hardware and Binary Wire Format
+
+- [ ] Binary wire format (Protobuf or MessagePack, custom encoder) for low-bandwidth ESP32 transmissions. Pick one and record the decision.
+- [ ] `pyxis-firmware`: pure Rust no_std target for ESP32 (esp-hal / embassy, see O1)
+- [ ] `pyxis-firmware`: UART/SPI ingestion from u-blox GNSS
+- [ ] `pyxis-firmware`: packet framing and transmission. MQTT 3.1.1 client written in-house. HTTP client written in-house for cellular or Wi-Fi.
+- [ ] Firmware Ed25519 signing with a per-device key in flash or secure element
+- [ ] Hardware-in-the-loop test on a real ESP32 and u-blox module
+- [ ] Replace the planned ESP32 node in `tpt-ruc-nz` with `pyxis-firmware`
+- [ ] Ingest: accept the binary format alongside JSON
+
+## Phase 3: Formal Verification
+
+- [ ] Encode the QF_LRA constraints as SMT-LIB
+- [ ] Choose a solver and check its license against policy (Z3 is MIT, but confirm the bundled build contains no Apache-licensed code)
+- [ ] Prove the constraint set in CI
+- [ ] Link the proof artifacts to the runtime checker, so the code and the proofs stay in sync
+- [ ] Publish a verification report in `docs/verification/`
+
+## Phase 4: Integration Cutover
+
+- [ ] `tpt-transport`: consume `telemetry.validated` in a new service, separate from the PHP backend
+- [ ] `tpt-transport`: move the driver and passenger PWA map feeds to the new stream
+- [ ] `tpt-transport`: retire PHP GPS parsing and the high-frequency DB writes
+- [ ] Load test the full chain (device to broker to consumer) under fleet-scale traffic
+- [ ] Cutover plan with a rollback path
+
+## Phase 5: Platform Expansion (optional)
+
+- [ ] Additional device types, using the same UTP contract
+- [ ] Public release of the open dual-licensed crates, with the license audit repeated before publish
+
+---
+
+## Open questions
+
+- [x] **O1: Dual-licensed crates.** Resolved: yes. MIT OR Apache-2.0 crates stay allowed under the MIT clause.
+- [x] **O2: TLS.** Resolved: nginx terminates TLS in front of the ingest service, bound to loopback. Custom TLS and rustls are not used.
+- [x] **O4: TLS path.** Resolved: rustls with a `tpt-crypto` CryptoProvider, chosen over nginx on LibreSSL. Gaps: `tpt-crypto-rustls` is client-only today, and both it and `tpt-crypto` are unaudited. Gated by the Phase 1 audit task.
+- [x] **O3: Build tools and platform SDKs.** Resolved: permitted if used only for development, and never shipped in a runtime artefact.
