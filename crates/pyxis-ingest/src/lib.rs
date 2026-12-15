@@ -12,6 +12,7 @@
 #![forbid(unsafe_code)]
 
 pub mod base64;
+pub mod metrics;
 pub mod pipeline;
 pub mod registry;
 pub mod server;

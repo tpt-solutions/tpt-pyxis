@@ -81,7 +81,19 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let pipeline = Arc::new(Pipeline::new(registry, DEFAULT_LIMITS, broker, args.dedup));
+    let pipeline = Arc::new(Pipeline::new(
+        registry,
+        DEFAULT_LIMITS,
+        Arc::clone(&broker),
+        args.dedup,
+    ));
+    match pipeline.recover_from(&broker) {
+        Ok(n) => eprintln!("pyxis-ingest: restored state from {n} accepted records"),
+        Err(e) => {
+            eprintln!("pyxis-ingest: cannot restore state: {e}");
+            return ExitCode::from(1);
+        }
+    }
     let listener = match TcpListener::bind(&args.listen) {
         Ok(l) => l,
         Err(e) => {

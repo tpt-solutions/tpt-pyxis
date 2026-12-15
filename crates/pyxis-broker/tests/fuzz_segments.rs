@@ -10,7 +10,8 @@ use pyxis_testkit::Rng;
 fn random_segment_contents_never_panic_the_reader() {
     let mut r = Rng::new(0x5345_4731);
     for case in 0..300 {
-        let dir = std::env::temp_dir().join(std::format!("pyxis-fuzz-seg-{}-{case}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(std::format!("pyxis-fuzz-seg-{}-{case}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let n = r.range_i64(0, 512) as usize;

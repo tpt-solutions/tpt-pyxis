@@ -108,8 +108,8 @@ Replacements for Apache-2.0 items:
 - [ ] Write our own `deny.toml`, stricter than the tpt-crypto one. That file allows Apache-2.0 alone, which our policy forbids.
 - [ ] Mobile offline sync: buffer, compress, validate during outages, sync on reconnect
 - [ ] Log compression for offline buffers (custom, zero-dependency)
-- [ ] Key rotation and device revocation
-- [ ] Observability: metrics, structured logs, health endpoints for ingest and broker (custom, no external crates)
+- [x] Key rotation and device revocation *Rotation and revocation in the registry file. Enrolment API and key storage on devices are not done.*
+- [ ] Observability: metrics, structured logs, health endpoints for ingest and broker (custom, no external crates) *Partly done: /metrics and /healthz on the ingest listener. Structured logs and broker and consumer metrics are not done.*
 - [ ] Security review of signing, enrolment, the custom WebSocket, JSON parser, and broker network front end
 - [ ] Fuzz testing: NMEA parser, UBX parser, UTP JSON decoder, WebSocket framing, broker segment reader
 - [ ] Deployment: container images and runbook

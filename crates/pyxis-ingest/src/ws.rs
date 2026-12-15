@@ -92,9 +92,28 @@ pub fn accept_key(client_key: &str) -> std::string::String {
     base64::encode(&sha1(s.as_bytes()))
 }
 
-/// Read the HTTP upgrade request and validate it. The caller should set a read timeout first.
-/// Reads at most `max_bytes` of header data.
-pub fn read_handshake<R: Read>(r: &mut R, max_bytes: usize) -> Result<Handshake, WsError> {
+/// A parsed HTTP request head. Header names are lower-cased.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// Request target, for example `/ingest`.
+    pub path: std::string::String,
+    /// Headers as (lower-case name, trimmed value).
+    pub headers: Vec<(std::string::String, std::string::String)>,
+}
+
+impl Request {
+    /// First value of a header (name is matched in lower case).
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+}
+
+/// Read one HTTP request head (up to the blank line), at most `max_bytes` long.
+/// Only `GET` is accepted.
+pub fn read_request<R: Read>(r: &mut R, max_bytes: usize) -> Result<Request, WsError> {
     let mut buf = Vec::with_capacity(512);
     let mut byte = [0u8; 1];
     loop {
@@ -114,50 +133,63 @@ pub fn read_handshake<R: Read>(r: &mut R, max_bytes: usize) -> Result<Handshake,
     let mut lines = text.split("\r\n");
     let request_line = lines.next().unwrap_or("");
     let mut parts = request_line.split(' ');
-    if parts.next() != Some("GET") || parts.next().is_none() || parts.next() != Some("HTTP/1.1") {
+    let (method, path, version) = (parts.next(), parts.next(), parts.next());
+    if method != Some("GET") || version != Some("HTTP/1.1") {
         return Err(WsError::Protocol("expected GET ... HTTP/1.1"));
     }
+    let path = path.ok_or(WsError::Protocol("missing request target"))?;
 
-    let mut upgrade = false;
-    let mut connection_upgrade = false;
-    let mut version_ok = false;
-    let mut key = None;
+    let mut headers = Vec::new();
     for line in lines {
         if line.is_empty() {
             break;
         }
-        let (name, value) = match line.split_once(':') {
-            Some((n, v)) => (n.trim(), v.trim()),
-            None => return Err(WsError::Protocol("malformed header")),
-        };
-        if name.eq_ignore_ascii_case("upgrade") {
-            upgrade = value.eq_ignore_ascii_case("websocket");
-        } else if name.eq_ignore_ascii_case("connection") {
-            connection_upgrade = value
-                .split(',')
-                .any(|t| t.trim().eq_ignore_ascii_case("upgrade"));
-        } else if name.eq_ignore_ascii_case("sec-websocket-version") {
-            version_ok = value == "13";
-        } else if name.eq_ignore_ascii_case("sec-websocket-key") {
-            key = Some(value.to_string());
-        }
+        let (name, value) = line
+            .split_once(':')
+            .ok_or(WsError::Protocol("malformed header"))?;
+        headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
     }
+    Ok(Request {
+        path: path.to_string(),
+        headers,
+    })
+}
+
+/// Check that a request is a valid RFC 6455 opening handshake.
+pub fn upgrade_handshake(req: &Request) -> Result<Handshake, WsError> {
+    let upgrade = req
+        .header("upgrade")
+        .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
     if !upgrade {
         return Err(WsError::Protocol("missing Upgrade: websocket"));
     }
+    let connection_upgrade = req.header("connection").is_some_and(|v| {
+        v.split(',')
+            .any(|t| t.trim().eq_ignore_ascii_case("upgrade"))
+    });
     if !connection_upgrade {
         return Err(WsError::Protocol("missing Connection: Upgrade"));
     }
-    if !version_ok {
+    if req.header("sec-websocket-version") != Some("13") {
         return Err(WsError::Protocol("unsupported Sec-WebSocket-Version"));
     }
-    let key = key.ok_or(WsError::Protocol("missing Sec-WebSocket-Key"))?;
-    if base64::decode(&key).map(|k| k.len()) != Some(16) {
+    let key = req
+        .header("sec-websocket-key")
+        .ok_or(WsError::Protocol("missing Sec-WebSocket-Key"))?;
+    if base64::decode(key).map(|k| k.len()) != Some(16) {
         return Err(WsError::Protocol(
             "Sec-WebSocket-Key must decode to 16 bytes",
         ));
     }
-    Ok(Handshake { key })
+    Ok(Handshake {
+        key: key.to_string(),
+    })
+}
+
+/// Read and validate an upgrade request in one step.
+pub fn read_handshake<R: Read>(r: &mut R, max_bytes: usize) -> Result<Handshake, WsError> {
+    let req = read_request(r, max_bytes)?;
+    upgrade_handshake(&req)
 }
 
 /// The 101 response for a validated handshake.
@@ -166,6 +198,22 @@ pub fn handshake_response(hs: &Handshake) -> std::string::String {
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
         accept_key(&hs.key)
     )
+}
+
+/// Write a complete HTTP/1.1 response with a body, then close.
+pub fn write_http_response<W: Write>(
+    w: &mut W,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &str,
+) -> io::Result<()> {
+    let head = std::format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    w.write_all(head.as_bytes())?;
+    w.write_all(body.as_bytes())
 }
 
 /// Write a plain error response and nothing else.

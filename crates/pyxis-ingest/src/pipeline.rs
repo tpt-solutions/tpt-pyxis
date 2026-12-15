@@ -17,6 +17,7 @@
 //! the publish. That keeps publish order consistent per device, at the cost of
 //! serialising all devices. Sharding by device is the planned fix if the load test shows contention.
 
+use crate::metrics::Metrics;
 use crate::registry::Registry;
 use pyxis_core::qf_lra::{self, Reason, Sample};
 use pyxis_core::sign;
@@ -52,7 +53,9 @@ pub enum Reject {
     Malformed,
     /// The device is not in the registry.
     UnknownDevice,
-    /// The signature does not verify.
+    /// The signature verifies only against a revoked key.
+    Revoked,
+    /// The signature does not verify against any key.
     BadSignature,
     /// The same (device, timestamp) was already accepted.
     Duplicate,
@@ -68,6 +71,7 @@ impl Reject {
         match self {
             Reject::Malformed => "MALFORMED",
             Reject::UnknownDevice => "UNKNOWN_DEVICE",
+            Reject::Revoked => "REVOKED",
             Reject::BadSignature => "BAD_SIGNATURE",
             Reject::Duplicate => "DUPLICATE",
             Reject::Qf(r) => r.as_str(),
@@ -99,6 +103,17 @@ impl Verdict {
                 std::format!("{{\"status\":\"rejected\",\"reason\":\"{}\"}}", r.code())
             }
         }
+    }
+}
+
+fn sample_of(msg: &utp::Utp<'_>) -> Sample {
+    Sample {
+        timestamp_ms: msg.timestamp_utc,
+        lat: msg.position.lat,
+        lon: msg.position.lon,
+        alt_m: msg.position.alt_m,
+        speed_ms: msg.kinematics.speed_ms,
+        accel_ms2: msg.kinematics.accel_ms2,
     }
 }
 
@@ -148,6 +163,7 @@ pub struct Pipeline<S: Sink> {
     limits: qf_lra::Limits,
     sink: S,
     state: Mutex<State>,
+    metrics: Metrics,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -165,40 +181,103 @@ impl<S: Sink> Pipeline<S> {
                 last: HashMap::new(),
                 dedup: Dedup::new(dedup_window),
             }),
+            metrics: Metrics::default(),
         }
+    }
+
+    /// Counters for this pipeline.
+    pub fn metrics(&self) -> &Metrics {
+        &self.metrics
+    }
+
+    /// Rebuild the dedup window and per-device last samples from `telemetry.validated`
+    /// in `log`, so a restart does not reopen the replay and motion-check gap (decision D6).
+    ///
+    /// Only messages already accepted are replayed, so signatures are not checked again.
+    /// Returns the number of records restored. Call once, before serving.
+    pub fn recover_from(
+        &self,
+        log: &pyxis_broker::broker::Broker,
+    ) -> Result<u64, pyxis_broker::BrokerError> {
+        const BATCH: usize = 1024;
+        let end = log.end_offset(TOPIC_VALIDATED)?;
+        let mut next = 0u64;
+        let mut restored = 0u64;
+        while next < end {
+            let batch = match log.read(TOPIC_VALIDATED, next, BATCH) {
+                Ok(b) => b,
+                // Retention removed the start of the log: resume from what is left.
+                Err(pyxis_broker::BrokerError::Expired { earliest }) => {
+                    next = earliest;
+                    continue;
+                }
+                Err(e) => return Err(e),
+            };
+            if batch.is_empty() {
+                break;
+            }
+            for m in &batch {
+                if let Ok(text) = std::str::from_utf8(&m.payload) {
+                    if self.restore_one(text) {
+                        restored += 1;
+                    }
+                }
+                next = m.offset + 1;
+            }
+        }
+        Ok(restored)
+    }
+
+    fn restore_one(&self, text: &str) -> bool {
+        let Ok(msg) = utp::decode(text) else {
+            return false;
+        };
+        let mut st = lock(&self.state);
+        st.dedup.insert(msg.device_id, msg.timestamp_utc);
+        st.last.insert(msg.device_id.to_string(), sample_of(&msg));
+        true
     }
 
     /// Run the pipeline on one UTP text message.
     pub fn process(&self, text: &str) -> Verdict {
-        match self.check_and_publish(text) {
+        let verdict = match self.check_and_publish(text) {
             Ok(offset) => Verdict::Accepted { offset },
             Err(r) => Verdict::Rejected(r),
+        };
+        match verdict {
+            Verdict::Accepted { .. } => self.metrics.record_verdict("ACCEPTED"),
+            Verdict::Rejected(r) => self.metrics.record_verdict(r.code()),
         }
+        verdict
     }
 
     fn check_and_publish(&self, text: &str) -> Result<u64, Reject> {
         let msg = utp::decode(text).map_err(|_| Reject::Malformed)?;
-        let public = self
+        let keys = self
             .registry
-            .get(msg.device_id)
+            .keys_for(msg.device_id)
             .ok_or(Reject::UnknownDevice)?;
         let sig: [u8; sign::SIGNATURE_LEN] =
             sign::hex_decode(msg.signature).ok_or(Reject::BadSignature)?;
 
         let mut canonical = [0u8; utp::MAX_INPUT_LEN];
         let n = utp::encode(&msg, false, &mut canonical).map_err(|_| Reject::Malformed)?;
-        if !sign::verify(public, &canonical[..n], &sig) {
+        let body = &canonical[..n];
+        // Active keys first. A signature only a revoked key makes is reported as REVOKED.
+        if !keys
+            .iter()
+            .any(|k| !k.revoked && sign::verify(&k.key, body, &sig))
+        {
+            if keys
+                .iter()
+                .any(|k| k.revoked && sign::verify(&k.key, body, &sig))
+            {
+                return Err(Reject::Revoked);
+            }
             return Err(Reject::BadSignature);
         }
 
-        let sample = Sample {
-            timestamp_ms: msg.timestamp_utc,
-            lat: msg.position.lat,
-            lon: msg.position.lon,
-            alt_m: msg.position.alt_m,
-            speed_ms: msg.kinematics.speed_ms,
-            accel_ms2: msg.kinematics.accel_ms2,
-        };
+        let sample = sample_of(&msg);
 
         let mut st = lock(&self.state);
         if st.dedup.contains(msg.device_id, msg.timestamp_utc) {

@@ -25,6 +25,9 @@ Each entry gives the decision, why, and what it means for later work.
 - **Decision:** the enrolled-device registry is a text file (`device_id  public_key_hex` per line), loaded at start-up. Duplicates are rejected.
 - **Why:** todo 0.4 leaves the storage choice to this phase. The file is simple to audit and needs no database. Enrolment, rotation and revocation (Phase 1) need a real store.
 - **Consequence:** the registry is read once. Adding a device requires a restart.
+- **Update (Phase 1):** a device may now have several keys. A line with the `revoked` marker
+  retires a key. A signature made only with a revoked key is rejected as `REVOKED`. Rotation is
+  "add the new key, then revoke the old one". Enrolment through an API is still open.
 
 ## D5. Only accepted payloads are published, as received
 
@@ -35,7 +38,10 @@ Each entry gives the decision, why, and what it means for later work.
 ## D6. Duplicate detection is an in-memory bounded window
 
 - **Decision:** dedup keys are `(device_id, timestamp_utc)`, kept in a bounded window (default 100 000 entries, FIFO eviction).
-- **Consequence:** the window is lost on restart. A replay of an old message after restart would be accepted, because QF_LRA only checks against the last accepted sample for each device. Persisting the window is a Phase 1 item.
+- **Update (Phase 1):** on start-up the pipeline rebuilds the dedup window and each device's last
+  accepted sample from `telemetry.validated` (`Pipeline::recover_from`). A restart no longer reopens
+  the replay gap. The window is still bounded and is not stored separately. The rebuild reads the
+  whole topic, so start-up time grows with the log. A snapshot is the next step if that matters.
 
 ## D7. One pipeline lock
 

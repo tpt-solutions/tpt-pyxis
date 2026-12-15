@@ -20,7 +20,9 @@ fn random_bytes(r: &mut Rng, max: usize) -> Vec<u8> {
 fn random_text(r: &mut Rng, max: usize) -> String {
     const ALPHA: &[u8] = b"$*,.:-+0123456789ABCDEFGHNMSEWRTVQLIOP{}[]\"\\ :truefalsenul\t\r\n";
     let n = r.range_i64(0, max as i64) as usize;
-    (0..n).map(|_| ALPHA[r.range_i64(0, ALPHA.len() as i64 - 1) as usize] as char).collect()
+    (0..n)
+        .map(|_| ALPHA[r.range_i64(0, ALPHA.len() as i64 - 1) as usize] as char)
+        .collect()
 }
 
 fn valid_utp() -> String {
@@ -28,9 +30,21 @@ fn valid_utp() -> String {
         device_id: "dev-fuzz-1",
         device_type: DeviceType::MobileIos,
         timestamp_utc: 1_702_648_200_123,
-        position: Position { lat: -36.8485, lon: 174.7633, alt_m: 12.4, hdop: 1.2 },
-        kinematics: Kinematics { speed_ms: 14.5, heading_deg: 270.1, accel_ms2: 0.8 },
-        validation: Validation { qf_lra_passed: true, spoofing_risk_score: 0.02 },
+        position: Position {
+            lat: -36.8485,
+            lon: 174.7633,
+            alt_m: 12.4,
+            hdop: 1.2,
+        },
+        kinematics: Kinematics {
+            speed_ms: 14.5,
+            heading_deg: 270.1,
+            accel_ms2: 0.8,
+        },
+        validation: Validation {
+            qf_lra_passed: true,
+            spoofing_risk_score: 0.02,
+        },
         signature: &"ab".repeat(64),
     };
     let mut buf = [0u8; MAX_INPUT_LEN];

@@ -1,17 +1,21 @@
 // Copyright (c) 2026 TPT Solutions
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Enrolled-device public key registry.
+//! Enrolled-device key registry, with rotation and revocation.
 //!
 //! Phase 0 storage is a plain text file, loaded once at start-up:
 //!
 //! ```text
-//! # device_id              ed25519 public key (64 hex chars)
-//! a1b2c3d4-0000-4000-8000-00000000abcd  d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a
+//! # device_id              ed25519 public key (64 hex chars)  [revoked]
+//! a1b2c3d4-0000-4000-8000-00000000abcd  d75a98...511a
+//! a1b2c3d4-0000-4000-8000-00000000abcd  9f2b10...03c4  revoked
 //! ```
 //!
-//! Blank lines and `#` comments are ignored. Duplicate device ids are an error.
-//! A database-backed registry replaces this when enrolment and revocation land
-//! (see docs/decisions).
+//! * A device may have several keys. Adding a line with a new key rotates the device.
+//! * A key marked `revoked` no longer authenticates the device. A message signed only by a revoked
+//!   key is rejected as `REVOKED`, not as a bad signature, so operators can see it.
+//! * Blank lines and `#` comments are ignored. The same key listed twice for one device is an error.
+//!
+//! A database-backed registry replaces this when enrolment moves to a service (see docs/decisions).
 
 use pyxis_core::sign::{hex_decode, PUBLIC_KEY_LEN};
 use pyxis_core::utp::MAX_DEVICE_ID_LEN;
@@ -19,10 +23,19 @@ use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 
-/// Map from device id to Ed25519 public key.
+/// One public key for a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyEntry {
+    /// Ed25519 public key.
+    pub key: [u8; PUBLIC_KEY_LEN],
+    /// True when the key has been revoked.
+    pub revoked: bool,
+}
+
+/// Map from device id to its keys.
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
-    keys: HashMap<std::string::String, [u8; PUBLIC_KEY_LEN]>,
+    keys: HashMap<std::string::String, Vec<KeyEntry>>,
 }
 
 /// Registry load error, with the line number where applicable.
@@ -37,7 +50,7 @@ pub enum RegistryError {
         /// What is wrong with it.
         problem: &'static str,
     },
-    /// The same device id appears twice.
+    /// The same key is listed twice for one device.
     Duplicate {
         /// 1-based line number of the second occurrence.
         line: usize,
@@ -50,7 +63,7 @@ impl fmt::Display for RegistryError {
             RegistryError::Io(e) => write!(f, "cannot read registry: {e}"),
             RegistryError::Line { line, problem } => write!(f, "registry line {line}: {problem}"),
             RegistryError::Duplicate { line } => {
-                write!(f, "registry line {line}: duplicate device id")
+                write!(f, "registry line {line}: duplicate key for device")
             }
         }
     }
@@ -61,20 +74,21 @@ impl std::error::Error for RegistryError {}
 impl Registry {
     /// Parse registry text.
     pub fn parse(text: &str) -> Result<Registry, RegistryError> {
-        let mut keys = HashMap::new();
+        let mut keys: HashMap<std::string::String, Vec<KeyEntry>> = HashMap::new();
         for (i, raw) in text.lines().enumerate() {
             let line_no = i + 1;
             let line = raw.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-            let mut parts = line.split_whitespace();
-            let (id, key_hex) = match (parts.next(), parts.next(), parts.next()) {
-                (Some(id), Some(k), None) => (id, k),
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            let (id, key_hex, revoked) = match fields.as_slice() {
+                [id, k] => (*id, *k, false),
+                [id, k, "revoked"] => (*id, *k, true),
                 _ => {
                     return Err(RegistryError::Line {
                         line: line_no,
-                        problem: "expected two fields",
+                        problem: "expected device id, key, optional 'revoked'",
                     })
                 }
             };
@@ -93,9 +107,11 @@ impl Registry {
                 line: line_no,
                 problem: "public key must be 64 hex chars",
             })?;
-            if keys.insert(id.to_string(), key).is_some() {
+            let entries = keys.entry(id.to_string()).or_default();
+            if entries.iter().any(|e| e.key == key) {
                 return Err(RegistryError::Duplicate { line: line_no });
             }
+            entries.push(KeyEntry { key, revoked });
         }
         Ok(Registry { keys })
     }
@@ -106,9 +122,9 @@ impl Registry {
         Registry::parse(&text)
     }
 
-    /// Public key for `device_id`, if enrolled.
-    pub fn get(&self, device_id: &str) -> Option<&[u8; PUBLIC_KEY_LEN]> {
-        self.keys.get(device_id)
+    /// All keys for `device_id` (active and revoked), if the device is enrolled.
+    pub fn keys_for(&self, device_id: &str) -> Option<&[KeyEntry]> {
+        self.keys.get(device_id).map(Vec::as_slice)
     }
 
     /// Number of enrolled devices.
@@ -127,14 +143,24 @@ mod tests {
     use super::*;
 
     const KEY: &str = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+    const KEY2: &str = "9f2b10c4e7a1d8b3f0c6e9a2d5b8f1c4e7a0d3b6f9c2e5a8d1b4f7c0e3a6d9b2";
 
     #[test]
     fn parses_entries_and_comments() {
-        let text = std::format!("# enrolled devices\n\ndev-1 {KEY}\n  dev_2   {KEY}  \n");
+        let text = format!("# enrolled devices\n\ndev-1 {KEY}\n  dev_2   {KEY}  \n");
         let r = Registry::parse(&text).unwrap();
         assert_eq!(r.len(), 2);
-        assert!(r.get("dev-1").is_some());
-        assert!(r.get("missing").is_none());
+        assert_eq!(r.keys_for("dev-1").unwrap().len(), 1);
+        assert!(r.keys_for("missing").is_none());
+    }
+
+    #[test]
+    fn rotation_keeps_old_key_and_revocation_is_recorded() {
+        let text = format!("dev-1 {KEY} revoked\ndev-1 {KEY2}\n");
+        let r = Registry::parse(&text).unwrap();
+        let keys = r.keys_for("dev-1").unwrap();
+        assert_eq!(keys.len(), 2);
+        assert!(keys[0].revoked && !keys[1].revoked);
     }
 
     #[test]
@@ -148,10 +174,14 @@ mod tests {
             Err(RegistryError::Line { line: 1, .. })
         ));
         assert!(matches!(
-            Registry::parse(&std::format!("bad/id {KEY}")),
+            Registry::parse(&format!("dev-1 {KEY} retired")),
             Err(RegistryError::Line { .. })
         ));
-        let dup = std::format!("a {KEY}\na {KEY}");
+        assert!(matches!(
+            Registry::parse(&format!("bad/id {KEY}")),
+            Err(RegistryError::Line { .. })
+        ));
+        let dup = format!("a {KEY}\na {KEY}");
         assert!(matches!(
             Registry::parse(&dup),
             Err(RegistryError::Duplicate { line: 2 })

@@ -9,7 +9,10 @@ use std::io::Cursor;
 #[test]
 fn frame_and_message_readers_never_panic() {
     let mut r = Rng::new(0x0057_4253);
-    let limits = Limits { max_frame: 512, max_message: 1024 };
+    let limits = Limits {
+        max_frame: 512,
+        max_message: 1024,
+    };
     for _ in 0..20_000 {
         let n = r.range_i64(0, 200) as usize;
         let mut bytes: Vec<u8> = (0..n).map(|_| r.next_u64() as u8).collect();

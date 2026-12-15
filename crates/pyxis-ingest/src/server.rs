@@ -1,6 +1,14 @@
 // Copyright (c) 2026 TPT Solutions
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! WebSocket accept loop and per-connection handling.
+//! Accept loop and per-connection handling.
+//!
+//! One listener serves three things, chosen by the request target:
+//! * `/healthz`: `200 ok`, for liveness checks;
+//! * `/metrics`: Prometheus-format counters;
+//! * anything else with a valid `Upgrade: websocket` header: the ingest WebSocket.
+//!
+//! The health and metrics endpoints are unauthenticated. Keep the listener on a
+//! private interface until TLS and access control are in place.
 //!
 //! Limits (all configurable): connection count, handshake timeout, handshake
 //! size, frame and message size, and idle timeout. A thread serves each connection.
@@ -11,9 +19,9 @@
 
 use crate::pipeline::{Pipeline, Sink};
 use crate::ws::{self, Limits, Message, WsError};
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -23,11 +31,11 @@ use std::time::Duration;
 pub struct ServerConfig {
     /// Simultaneous connections. Extra connections get HTTP 503.
     pub max_connections: usize,
-    /// Time allowed for the upgrade request.
+    /// Time allowed for the request head.
     pub handshake_timeout: Duration,
     /// Time a connection may stay silent before it is dropped.
     pub idle_timeout: Duration,
-    /// Largest handshake request, in bytes.
+    /// Largest request head, in bytes.
     pub max_handshake_bytes: usize,
     /// Largest single frame payload.
     pub max_frame: usize,
@@ -57,23 +65,26 @@ pub fn spawn<S>(
 where
     S: Sink + 'static,
 {
-    let active = Arc::new(AtomicUsize::new(0));
     Ok(thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = match stream {
                 Ok(s) => s,
                 Err(_) => continue,
             };
-            if active.load(Ordering::SeqCst) >= cfg.max_connections {
+            let metrics = pipeline.metrics();
+            if metrics.connections_active.load(Ordering::SeqCst) >= cfg.max_connections {
+                metrics.connections_refused.fetch_add(1, Ordering::SeqCst);
                 let _ = ws::write_http_error(&mut stream, 503, "Service Unavailable");
                 continue;
             }
-            active.fetch_add(1, Ordering::SeqCst);
+            metrics.connections_active.fetch_add(1, Ordering::SeqCst);
             let pipeline = Arc::clone(&pipeline);
-            let active = Arc::clone(&active);
             thread::spawn(move || {
                 let _ = connection(stream, &pipeline, cfg);
-                active.fetch_sub(1, Ordering::SeqCst);
+                pipeline
+                    .metrics()
+                    .connections_active
+                    .fetch_sub(1, Ordering::SeqCst);
             });
         }
     }))
@@ -103,7 +114,7 @@ fn close_with(stream: &mut TcpStream, code: u16) {
     let mut sink = [0u8; 1024];
     let mut drained = 0usize;
     while drained < 64 * 1024 {
-        match stream.read(&mut sink) {
+        match io::Read::read(stream, &mut sink) {
             Ok(0) | Err(_) => break,
             Ok(n) => drained += n,
         }
@@ -117,12 +128,50 @@ fn connection<S: Sink>(
 ) -> io::Result<()> {
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(cfg.handshake_timeout))?;
-    let hs = match ws::read_handshake(&mut stream, cfg.max_handshake_bytes) {
-        Ok(hs) => hs,
+    let req = match ws::read_request(&mut stream, cfg.max_handshake_bytes) {
+        Ok(req) => req,
         Err(WsError::TooLarge) => {
-            return ws::write_http_error(&mut stream, 431, "Request Header Fields Too Large")
+            pipeline
+                .metrics()
+                .handshakes_failed
+                .fetch_add(1, Ordering::SeqCst);
+            return ws::write_http_error(&mut stream, 431, "Request Header Fields Too Large");
         }
-        Err(_) => return ws::write_http_error(&mut stream, 400, "Bad Request"),
+        Err(_) => {
+            pipeline
+                .metrics()
+                .handshakes_failed
+                .fetch_add(1, Ordering::SeqCst);
+            return ws::write_http_error(&mut stream, 400, "Bad Request");
+        }
+    };
+
+    match req.path.as_str() {
+        "/healthz" => {
+            return ws::write_http_response(&mut stream, 200, "OK", "text/plain", "ok\n");
+        }
+        "/metrics" => {
+            let body = pipeline.metrics().render();
+            return ws::write_http_response(
+                &mut stream,
+                200,
+                "OK",
+                "text/plain; version=0.0.4",
+                &body,
+            );
+        }
+        _ => {}
+    }
+
+    let hs = match ws::upgrade_handshake(&req) {
+        Ok(hs) => hs,
+        Err(_) => {
+            pipeline
+                .metrics()
+                .handshakes_failed
+                .fetch_add(1, Ordering::SeqCst);
+            return ws::write_http_error(&mut stream, 400, "Bad Request");
+        }
     };
     stream.write_all(ws::handshake_response(&hs).as_bytes())?;
     stream.set_read_timeout(Some(cfg.idle_timeout))?;
