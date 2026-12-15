@@ -107,11 +107,11 @@ Replacements for Apache-2.0 items:
 - [ ] External audit of `tpt-crypto` and `tpt-crypto-rustls` before any production traffic. Both READMEs say they are unaudited reference code.
 - [ ] Write our own `deny.toml`, stricter than the tpt-crypto one. That file allows Apache-2.0 alone, which our policy forbids.
 - [ ] Mobile offline sync: buffer, compress, validate during outages, sync on reconnect
-- [ ] Log compression for offline buffers (custom, zero-dependency)
+- [x] Log compression for offline buffers (custom, zero-dependency)  *Done as `pyxis-compress` (LZ77, CRC-checked, bounded output). Not yet wired into the mobile offline buffer, which is not started.*
 - [x] Key rotation and device revocation *Rotation and revocation in the registry file. Enrolment API and key storage on devices are not done.*
 - [ ] Observability: metrics, structured logs, health endpoints for ingest and broker (custom, no external crates) *Partly done: /metrics and /healthz on the ingest listener. Structured logs and broker and consumer metrics are not done.*
-- [ ] Security review of signing, enrolment, the custom WebSocket, JSON parser, and broker network front end
-- [ ] Fuzz testing: NMEA parser, UBX parser, UTP JSON decoder, WebSocket framing, broker segment reader
+- [x] Security review of signing, enrolment, the custom WebSocket, JSON parser, and broker network front end  *Review in docs/security-review.md. Findings S1 to S9 recorded. S1, S3, S4 and S5 are open and must be fixed before deployment.*
+- [x] Fuzz testing: NMEA parser, UBX parser, UTP JSON decoder, WebSocket framing, broker segment reader  *Randomised property tests for every listed parser (not coverage-guided). Found and fixed one NMEA panic. cargo-fuzz is not set up.*
 - [ ] Deployment: container images and runbook
 - [ ] Documentation pass across all crates
 
