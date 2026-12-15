@@ -32,6 +32,24 @@ pub struct KeyEntry {
     pub revoked: bool,
 }
 
+#[cfg(unix)]
+fn check_not_writable_by_others(path: &Path) -> Result<(), RegistryError> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path)
+        .map_err(RegistryError::Io)?
+        .permissions()
+        .mode();
+    if mode & 0o022 != 0 {
+        return Err(RegistryError::Writable);
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_not_writable_by_others(_path: &Path) -> Result<(), RegistryError> {
+    Ok(())
+}
+
 /// Map from device id to its keys.
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
@@ -55,6 +73,8 @@ pub enum RegistryError {
         /// 1-based line number of the second occurrence.
         line: usize,
     },
+    /// The file is writable by group or other users, so anyone on the host could enrol a device (S8).
+    Writable,
 }
 
 impl fmt::Display for RegistryError {
@@ -65,6 +85,10 @@ impl fmt::Display for RegistryError {
             RegistryError::Duplicate { line } => {
                 write!(f, "registry line {line}: duplicate key for device")
             }
+            RegistryError::Writable => write!(
+                f,
+                "registry file is writable by group or other users; make it owner-writable only (chmod 644 or stricter)"
+            ),
         }
     }
 }
@@ -117,7 +141,11 @@ impl Registry {
     }
 
     /// Load and parse a registry file.
+    ///
+    /// On Unix, refuses a file that group or other users can write (S8): such a file lets any
+    /// local user enrol a device. On Windows the check is not made; rely on NTFS permissions.
     pub fn load(path: &Path) -> Result<Registry, RegistryError> {
+        check_not_writable_by_others(path)?;
         let text = std::fs::read_to_string(path).map_err(RegistryError::Io)?;
         Registry::parse(&text)
     }
@@ -186,5 +214,20 @@ mod tests {
             Registry::parse(&dup),
             Err(RegistryError::Duplicate { line: 2 })
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_registry_file_writable_by_others() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(std::format!("pyxis-reg-perm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("devices.txt");
+        std::fs::write(&path, "").unwrap();
+        for (mode, ok) in [(0o600, true), (0o644, true), (0o664, false), (0o646, false)] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(Registry::load(&path).is_ok(), ok, "mode {mode:o}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
