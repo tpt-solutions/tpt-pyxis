@@ -136,6 +136,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pyxis-compress"
+version = "0.1.0"
+dependencies = [
+ "pyxis-testkit",
+]
+
+[[package]]
 name = "pyxis-core"
 version = "0.1.0"
 dependencies = [
