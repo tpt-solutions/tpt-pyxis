@@ -79,5 +79,22 @@ needs to confirm it against the actual texts before the Android and iOS work sta
 
 ## TLS (todo Phase 1)
 
-No TLS library is in use. nginx was removed from the plan. rustls is planned with the tpt-crypto
-provider, but that depends on the Phase 1 audit. Nothing is recorded here until it is added.
+rustls is used, with the tpt-crypto provider from `tpt-crypto-rustls`. nginx was removed from the
+plan. The provider is **not audited**. Decisions taken on 2026-12-16 following the recommendations
+in `docs/tpt-crypto-requirements.md`:
+
+- **ISC accepted** (added to the allow list). `rustls-webpki` is ISC only, and `rustls` is
+  `Apache-2.0 OR ISC OR MIT`, which passes through its MIT clause. ISC is as permissive as MIT.
+- **Git source for tpt-crypto allowed**, pinned by revision (`73facaa`, tip of `tpt-crypto`
+  `master`). `deny.toml` `allow-git` lists only `https://github.com/tpt-solutions/tpt-crypto`. The
+  pin is revisited when `tpt-crypto` is published.
+- **MSRV raised to 1.84** (`rust-version` in the workspace), because `tpt-crypto` and
+  `tpt-crypto-rustls` require it.
+
+TLS dependency chain for `pyxis-ingest`: `rustls` 0.23 (default features off, so no ring or
+aws-lc), `tpt-crypto-rustls` (path dependency to the sibling checkout, which is on the
+`server-signing` branch and not yet pushed), and through it `tpt-crypto` crates (git), `rsa` 0.10
+(verification only), `sha2` 0.11, `getrandom`. All pass `cargo deny` under this policy.
+
+Dev-only dependencies of `tpt-crypto-rustls` (`rustls-rustcrypto` and its older advisories) are
+not in pyxis's graph, because dependencies of dependencies do not pull in their dev-dependencies.

@@ -11,24 +11,25 @@ Status on 2026-12-16 (updated after the local clones were available):
 - The tpt-crypto baseline passes: `cargo test --workspace --all-features`, 94 tests, 0 failed.
 - Against pyxis's `deny.toml`, the tpt-crypto core crates pass the licence check. The failures
   come from `tpt-crypto-examples`, which pulls in rustls (ISC).
-- Server-side TLS now exists in `tpt-crypto-rustls` (branch `server-signing`, commit `6640359`),
+- Server-side TLS now exists in `tpt-crypto-rustls` (branch `server-signing`, commit `05f822a`),
   for Ed25519, P-256 and P-384 keys. Items 3 and 4 below are done, except RSA.
 
 ## Blocking: pyxis cannot turn on TLS until these hold
 
-1. **Published, from a source our policy allows.** `deny.toml` allows only the crates.io registry
+1. **Published, or an allowed source. Decided 2026-12-16: git source allowed for `tpt-crypto`
+   (`73facaa`), until publication.** Originally: `deny.toml` allows only the crates.io registry
    (`unknown-git = "deny"`). `tpt-crypto-rustls` pins `tpt-crypto` by git revision (`73facaa`).
    Either publish to crates.io, or make an explicit policy decision to allow that git source.
    Pinning a git revision is not allowed under our policy without that decision.
 
-2. **Licence fits our policy.** Each crate in the TLS chain must be `MIT OR Apache-2.0` (the MIT
+2. **Licence fits our policy. Decided 2026-12-16: ISC accepted.** Originally: Each crate in the TLS chain must be `MIT OR Apache-2.0` (the MIT
    clause is what we accept), or a licence already on our allow list. `deny.toml` denies
    Apache-2.0 alone. The tpt-crypto `deny.toml` allows Apache-2.0 alone, so it does not match our
    policy. Every transitive dependency must also pass `cargo deny check`. Record the result in
    `docs/licensing.md`.
 
 3. **Server-side handshake in `tpt-crypto-rustls`.** Done on branch `server-signing`
-   (commit `6640359`): the provider loads PKCS#8 keys and signs. Not merged or published.
+   (commit `05f822a`): the provider loads PKCS#8 keys and signs. Not merged or published.
 
 4. **TLS 1.2 minimum, TLS 1.3 preferred.** The provider must refuse TLS 1.0 and 1.1. It should
    offer only AEAD suites with forward secrecy. Done in the provider:
@@ -49,10 +50,8 @@ Status on 2026-12-16 (updated after the local clones were available):
 
 ## Needed for pyxis to build and run
 
-7. **Rust version.** tpt-crypto and tpt-crypto-rustls set `rust-version = "1.84"`. The pyxis
-   workspace sets `rust-version = "1.75"`. Either pyxis raises its MSRV to 1.84, or the TLS
-   crates are built only with a newer toolchain. This is a pyxis decision, not a change to
-   tpt-crypto.
+7. **Rust version. Decided 2026-12-16: pyxis MSRV raised to 1.84.** The pyxis workspace now sets
+   `rust-version = "1.84"`, matching tpt-crypto and tpt-crypto-rustls.
 
 8. **Test vectors and interop.** Known-answer tests for each primitive (RFC 8446 and RFC 7748 at
    least), and a handshake test against a standard client. The handshake test should be a

@@ -1,7 +1,9 @@
 # tpt-pyxis licence and supply-chain policy. Enforced by `cargo deny check` in CI.
 #
 # Inbound policy (todo.md): MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016,
-# Unlicense, Unicode-3.0 (added by decision O5, build-time proc-macro dependency). No Apache-2.0-only code. Dual "MIT OR Apache-2.0" crates pass only
+# Unlicense, Unicode-3.0 (added by decision O5, build-time proc-macro dependency), ISC (added
+# with the TLS path: rustls and rustls-webpki are ISC-only or offer ISC alongside MIT).
+# No Apache-2.0-only code. Dual "MIT OR Apache-2.0" crates pass only
 # through the MIT clause (O1), which is what the expression check below does: a
 # crate passes when one of its alternatives is on the allow list.
 #
@@ -27,6 +29,7 @@ allow = [
     "Unicode-DFS-2016",
     "Unlicense",
     "Unicode-3.0",
+    "ISC",
 ]
 # No exceptions. Add one only with a recorded decision in docs/licensing.md.
 exceptions = []
@@ -43,4 +46,5 @@ deny = []
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# tpt-crypto is pinned by git revision until it is on crates.io. Decision recorded in docs/licensing.md.
+allow-git = ["https://github.com/tpt-solutions/tpt-crypto"]

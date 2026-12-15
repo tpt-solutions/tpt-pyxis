@@ -12,7 +12,7 @@ for what is done and what is not.
 Dual-licensed under [MIT](LICENSE-MIT) OR [Apache-2.0](LICENSE-APACHE) (outbound).
 
 **Inbound dependency policy:** MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016,
-Unlicense, Unicode-3.0 (O5), or zero-dependency crates only. No Apache-2.0-only code, dependencies or
+Unlicense, Unicode-3.0 (O5), ISC (TLS path), or zero-dependency crates only. No Apache-2.0-only code, dependencies or
 infrastructure. Dual `MIT OR Apache-2.0` crates are accepted under the MIT clause only.
 Enforced by `cargo deny` (see [deny.toml](deny.toml) and [docs/licensing.md](docs/licensing.md)).
 
