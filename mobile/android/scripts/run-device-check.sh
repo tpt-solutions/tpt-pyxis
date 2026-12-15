@@ -17,7 +17,7 @@ SECONDS_TO_RUN="${2:-15}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SDK="${ANDROID_HOME:?set ANDROID_HOME to the SDK root}"
 ADB="$SDK/platform-tools/adb.exe"
-APK="$HERE/build/device/$ABI/pyxis-check.apk"
+APK="${PYXIS_APK:-$HERE/build/device/$ABI/pyxis-check.apk}"
 PKG=tpt.pyxis.check
 FAILS=0
 
@@ -27,7 +27,14 @@ fail() { echo "FAIL  $1"; FAILS=$((FAILS + 1)); }
 [ -f "$APK" ] || { echo "no APK at $APK; run scripts/build-device-check.sh $ABI first" >&2; exit 2; }
 
 "$ADB" wait-for-device
-"$ADB" install -r "$APK" 2>&1 | tr -d '\r' | grep -q "^Success" && pass "install" || fail "install"
+install_apk() {
+    "$ADB" install -r "$APK" 2>&1 | tr -d "\r" | grep -q "^Success" && return 0
+    # A different signing key (the build-device-check.sh key, or Gradle's debug key) cannot update
+    # the installed app in place. Reinstall, which clears its data.
+    "$ADB" uninstall "$PKG" >/dev/null 2>&1
+    "$ADB" install "$APK" 2>&1 | tr -d "\r" | grep -q "^Success"
+}
+install_apk && pass "install" || fail "install"
 
 # Runtime permissions, so the demo does not stop at a dialog.
 "$ADB" shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION
