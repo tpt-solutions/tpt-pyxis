@@ -23,9 +23,11 @@ These run at compile time and are not linked into any artefact.
 | Crate | Licence | Status |
 |---|---|---|
 | `curve25519-dalek-derive`, `syn`, `quote`, `proc-macro2`, `rustc_version`, `semver`, `version_check` | MIT or MIT OR Apache-2.0 | Accepted under the MIT clause. |
-| `unicode-ident` 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | **Open decision.** The MIT clause is allowed. The `AND Unicode-3.0` term is not on the inbound list, so `cargo deny check licenses` fails. See O5 in todo.md. |
+| `unicode-ident` 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | Accepted (O5). Unicode-3.0 added to the allow list. |
 
-## Open decision: Unicode-3.0 (O5)
+## Decision: Unicode-3.0 accepted (O5)
+
+Resolved 2026-12-16 by following the recommendation: Unicode-3.0 is added to the allow list in `deny.toml`. It is a permissive licence, and `unicode-ident` is build-time only. The record below is kept for the reasoning.
 
 `unicode-ident` is pulled in by `proc-macro2` through `curve25519-dalek-derive`. The licence
 expression is `(MIT OR Apache-2.0) AND Unicode-3.0`. Unicode-3.0 is permissive, but it is not in

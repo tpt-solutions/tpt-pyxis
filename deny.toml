@@ -1,7 +1,7 @@
 # tpt-pyxis licence and supply-chain policy. Enforced by `cargo deny check` in CI.
 #
 # Inbound policy (todo.md): MIT, BSD-2-Clause, BSD-3-Clause, Zlib, Unicode-DFS-2016,
-# Unlicense. No Apache-2.0-only code. Dual "MIT OR Apache-2.0" crates pass only
+# Unlicense, Unicode-3.0 (added by decision O5, build-time proc-macro dependency). No Apache-2.0-only code. Dual "MIT OR Apache-2.0" crates pass only
 # through the MIT clause (O1), which is what the expression check below does: a
 # crate passes when one of its alternatives is on the allow list.
 #
@@ -26,6 +26,7 @@ allow = [
     "Zlib",
     "Unicode-DFS-2016",
     "Unlicense",
+    "Unicode-3.0",
 ]
 # No exceptions. Add one only with a recorded decision in docs/licensing.md.
 exceptions = []
