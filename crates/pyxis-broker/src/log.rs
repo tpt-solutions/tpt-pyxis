@@ -236,8 +236,20 @@ impl Log {
         self.segments.first().map_or(0, |s| s.base)
     }
 
-    /// Append a payload. Returns its offset.
+    /// Append a payload, then sync according to the fsync policy. Returns its offset.
     pub fn append(&mut self, payload: &[u8]) -> Result<u64, BrokerError> {
+        let offset = self.append_unsynced(payload)?;
+        match self.cfg.fsync {
+            FsyncPolicy::Always => self.flush()?,
+            FsyncPolicy::EveryN(n) if self.unsynced >= n.max(1) => self.flush()?,
+            _ => {}
+        }
+        Ok(offset)
+    }
+
+    /// Append a payload without syncing. Returns its offset. The record is not durable until a
+    /// sync covers it: see [`Log::sync_handle`].
+    pub fn append_unsynced(&mut self, payload: &[u8]) -> Result<u64, BrokerError> {
         if payload.len() > MAX_RECORD_LEN {
             return Err(BrokerError::TooLarge(payload.len()));
         }
@@ -271,12 +283,17 @@ impl Log {
         seg.len += rec_len;
 
         self.unsynced += 1;
-        match self.cfg.fsync {
-            FsyncPolicy::Always => self.flush()?,
-            FsyncPolicy::EveryN(n) if self.unsynced >= n.max(1) => self.flush()?,
-            _ => {}
-        }
         Ok(offset)
+    }
+
+    /// A second handle to the active segment, so a caller can sync it without holding the log's
+    /// lock. Records written before the handle was taken are covered by a sync of that handle.
+    /// `None` if the log has no segment yet.
+    pub fn sync_handle(&self) -> Result<Option<File>, BrokerError> {
+        match self.active.as_ref() {
+            Some(f) => Ok(Some(f.try_clone()?)),
+            None => Ok(None),
+        }
     }
 
     /// Force buffered data to disk.

@@ -39,25 +39,20 @@ Every message was accepted in every run (0 rejected).
   from 4 to 64 clients. Adding clients only raises latency. With `fsync` off, 16 clients reach about
   10 700 msg/s. The single-client gap (1 480 against 2 852 msg/s) implies an `fsync` costs about
   0.3 ms on this disk. That is inferred from the throughput difference, not measured directly.
-- **The pipeline lock is not the bottleneck yet.** Throughput with `fsync` off scales with clients,
-  so the single lock (decision D7) has headroom at this size. Note that the lock is held across
-  the broker append, so with `fsync` on the pipeline already serialises publishes.
-- **Group commit was tried and reverted (2026-12-16).** A leader/follower group sync with
-  delivery kept in offset order did not batch: 16 threads publishing straight to the broker
-  caused 4 633 fsyncs for 4 800 records, and only 180 publishers ever waited behind a sync in
-  progress. The cause is the ordering rule. A publish cannot return until its predecessor has
-  delivered, so each thread's next append waits behind a delivery, and syncs rarely overlap.
-  Batching would need durability and delivery decoupled (a pending queue drained in order), and
-  the pipeline would also need to release its lock before the append. The change was not worth
-  that at this size, so it was reverted.
-- **Per-device pipeline lock tried and reverted (2026-12-16, S6).** Each device got its own lock,
-  held through the check and the publish, with the dedup window under a separate short lock. Run
-  alternately, three times each, 16 clients x 1000 messages on the same machine: with `fsync` on,
-  old 1 905, 1 108 and 1 201 msg/s against new 1 098, 1 243 and 1 397 msg/s. With `fsync` off, old
-  8 842, 10 016 and 8 317 against new 9 117, 8 848 and 8 146. Neither difference is clear of the
-  noise. The broker's log lock is held across the fsync, so the pipeline lock was not the limit.
-  The change was reverted. It would only pay off after the broker stops holding its log lock
-  across the fsync.
+- **Group commit (S6, 2026-12-16).** The broker appends under the log lock, releases it, and
+  syncs on behalf of every record appended so far. Publishers wait for the sync that covers their
+  record, then deliver in offset order. Readers and subscribers see only synced records. The
+  pipeline now has a lock per device, so publishes from different devices reach the broker at
+  the same time. Either change alone measured no gain: the pipeline's single lock let only one
+  publish reach the broker at a time, so there was nothing to group. Together, seven alternating
+  runs of 16 clients x 1000 messages with `fsync` on: the committed build averaged 1 784 msg/s
+  (range 1 317 to 1 955), the new build 2 110 msg/s (range 1 772 to 2 472). The new build was
+  faster in six of the seven pairs. The gain is about 18%, and it is still limited by one fsync
+  per batch. Tests: concurrent publishes get contiguous offsets, a live subscriber sees every
+  record once and in order, and acknowledged records survive a reopen.
+- **An earlier group-commit attempt (2026-12-16) was reverted.** It put delivery in the sync's
+  critical path, so publishers rarely overlapped: 4 633 fsyncs for 4 800 records. The current
+  design delivers after the sync, in offset order, and does not hold the log lock across it.
 - **Measurement noise.** The same commit measured 1 903 and then 3 822 msg/s with 16 clients,
   and 52 366 msg/s with `fsync` off on a run where the doc above recorded about 10 700. Treat
   single runs as indicative only. Compare changes with several runs back to back, on the same

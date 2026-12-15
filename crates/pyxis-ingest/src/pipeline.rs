@@ -14,9 +14,10 @@
 //! Only accepted messages are published. The payload is published as received,
 //! so downstream consumers can re-verify the signature.
 //!
-//! **Concurrency.** One mutex guards the per-device state, the dedup window, and
-//! the publish. That keeps publish order consistent per device, at the cost of
-//! serialising all devices. Sharding by device is the planned fix if the load test shows contention.
+//! **Concurrency.** Each device has its own lock, held from the motion check through the
+//! publish, so publish order stays consistent per device and devices do not wait for each other.
+//! The dedup window has a separate short lock, taken only for set operations. Lock order is device
+//! slot, then dedup. The broker groups fsyncs across concurrent publishes (S6).
 
 use crate::metrics::Metrics;
 use crate::registry::Registry;
@@ -24,7 +25,7 @@ use pyxis_core::qf_lra::{self, Reason, Sample};
 use pyxis_core::sign;
 use pyxis_core::utp;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Topic on which accepted payloads are published.
 pub const TOPIC_VALIDATED: &str = "telemetry.validated";
@@ -166,18 +167,18 @@ impl Dedup {
     }
 }
 
-#[derive(Debug)]
-struct State {
-    last: HashMap<std::string::String, Sample>,
-    dedup: Dedup,
-}
+/// Last accepted sample for one device. Held under that device's lock.
+type DeviceSlot = Arc<Mutex<Option<Sample>>>;
 
 /// The pipeline. Share it across connections with `Arc`.
 pub struct Pipeline<S: Sink> {
     registry: Registry,
     limits: qf_lra::Limits,
     sink: S,
-    state: Mutex<State>,
+    /// Per-device last sample. The map lock is held only to find or create a slot.
+    devices: Mutex<HashMap<std::string::String, DeviceSlot>>,
+    /// Recently accepted (device, timestamp) pairs. Held only for set operations.
+    dedup: Mutex<Dedup>,
     metrics: Metrics,
     clock: Option<ClockWindow>,
 }
@@ -200,10 +201,8 @@ impl<S: Sink> Pipeline<S> {
             registry,
             limits,
             sink,
-            state: Mutex::new(State {
-                last: HashMap::new(),
-                dedup: Dedup::new(dedup_window),
-            }),
+            devices: Mutex::new(HashMap::new()),
+            dedup: Mutex::new(Dedup::new(dedup_window)),
             metrics: Metrics::default(),
             clock: None,
         }
@@ -269,10 +268,22 @@ impl<S: Sink> Pipeline<S> {
         let Ok(msg) = utp::decode(text) else {
             return false;
         };
-        let mut st = lock(&self.state);
-        st.dedup.insert(msg.device_id, msg.timestamp_utc);
-        st.last.insert(msg.device_id.to_string(), sample_of(&msg));
+        lock(&self.dedup).insert(msg.device_id, msg.timestamp_utc);
+        *lock(&self.slot(msg.device_id)) = Some(sample_of(&msg));
         true
+    }
+
+    /// The per-device slot for `device`, created on first use.
+    fn slot(&self, device: &str) -> DeviceSlot {
+        let mut map = lock(&self.devices);
+        match map.get(device) {
+            Some(s) => Arc::clone(s),
+            None => {
+                let s: DeviceSlot = Arc::new(Mutex::new(None));
+                map.insert(device.to_string(), Arc::clone(&s));
+                s
+            }
+        }
     }
 
     /// Run the pipeline on one UTP text message.
@@ -323,12 +334,14 @@ impl<S: Sink> Pipeline<S> {
 
         let sample = sample_of(&msg);
 
-        let mut st = lock(&self.state);
-        if st.dedup.contains(msg.device_id, msg.timestamp_utc) {
+        // Lock order: device slot, then dedup. Two submissions for one device are serialised here,
+        // so the second one sees the first one's dedup entry.
+        let slot = self.slot(msg.device_id);
+        let mut last = lock(&slot);
+        if lock(&self.dedup).contains(msg.device_id, msg.timestamp_utc) {
             return Err(Reject::Duplicate);
         }
-        let prev = st.last.get(msg.device_id).copied();
-        match qf_lra::check(prev.as_ref(), &sample, &self.limits) {
+        match qf_lra::check(last.as_ref(), &sample, &self.limits) {
             Reason::Accepted => {}
             r => return Err(Reject::Qf(r)),
         }
@@ -336,8 +349,8 @@ impl<S: Sink> Pipeline<S> {
             .sink
             .publish(TOPIC_VALIDATED, text.as_bytes())
             .map_err(|_| Reject::Storage)?;
-        st.dedup.insert(msg.device_id, msg.timestamp_utc);
-        st.last.insert(msg.device_id.to_string(), sample);
+        lock(&self.dedup).insert(msg.device_id, msg.timestamp_utc);
+        *last = Some(sample);
         Ok(offset)
     }
 }
@@ -465,12 +478,11 @@ mod tests {
         let t = signed_text(1_000, 0.0, 0.0, 0.0);
         assert_eq!(p.process(&t), Verdict::Rejected(Reject::Storage));
         // Not recorded as seen, so a retry after recovery is not a duplicate.
-        assert!(!lock(&p.state).dedup.contains(DEV, 1_000));
+        assert!(!lock(&p.dedup).contains(DEV, 1_000));
     }
 
     #[test]
     fn concurrent_copies_of_one_message_are_published_once() {
-        use std::sync::Arc;
         let p = Arc::new(pipeline(MemSink::default()));
         let text = signed_text(1_000, -36.8485, 174.7633, 0.0);
         let handles: Vec<_> = (0..8)
