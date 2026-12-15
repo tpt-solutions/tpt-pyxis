@@ -2,7 +2,7 @@
 
 Date: 2026-12-16. Scope: the code in this repository as committed on `master`. Method: reading the
 code paths, the tests written for them, and targeted experiments. No external audit. The
-external audit of `tpt-crypto` and `tpt-crypto-rustls` is still a separate Phase 1 item.
+external audit of `tpt-crypto` and `tpt-crypto-rustls` is still a separate Phase 1 item. The requirements for `tpt-crypto` are in [tpt-crypto-requirements.md](tpt-crypto-requirements.md).
 
 Severity is for the Phase 0 deployment shape: ingest on a private network, plain WebSocket, no TLS.
 
