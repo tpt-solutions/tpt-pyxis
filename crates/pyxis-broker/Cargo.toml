@@ -1,0 +1,13 @@
+[package]
+name = "pyxis-broker"
+description = "tpt-pyxis internal durable log with fan-out and a TCP front end"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+pyxis-testkit = { path = "../pyxis-testkit" }
