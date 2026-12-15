@@ -38,7 +38,7 @@ install_apk && pass "install" || fail "install"
 
 # Runtime permissions, so the demo does not stop at a dialog.
 "$ADB" shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION
-"$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+"$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true   # not a permission before API 33
 
 echo "== bridge checks"
 "$ADB" logcat -c

@@ -46,7 +46,7 @@ install_apk() {
 }
 install_apk && pass "install" || fail "install"
 "$ADB" shell pm grant "$PKG" android.permission.ACCESS_FINE_LOCATION
-"$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS
+"$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true   # not a permission before API 33
 
 # Start from a known state: not exempt, not idle.
 cleanup
