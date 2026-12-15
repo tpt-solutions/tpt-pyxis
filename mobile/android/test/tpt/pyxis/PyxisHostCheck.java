@@ -4,11 +4,15 @@ package tpt.pyxis;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import tpt.pyxis.log.OfflineLogCheck;
 import tpt.pyxis.sign.DeviceSigner;
 import tpt.pyxis.sign.SoftwareSigner;
 import tpt.pyxis.sign.UtpCheck;
 import tpt.pyxis.sensor.MockGnssSource;
+import tpt.pyxis.sign.Enrolment;
+import tpt.pyxis.sign.TelemetryPayload;
 import tpt.pyxis.sensor.MockImuSource;
 import tpt.pyxis.sensor.MockTrack;
 
@@ -126,6 +130,22 @@ public final class PyxisHostCheck {
         after.accept(new Pyxis.Sample(1000L, 0.0, 1.0, 10.0, 10.0, 1.0));   // rejected jump
         check("rejected fix does not move the baseline",
                 after.accept(next) == Pyxis.ACCEPTED);
+
+        // Enrolment stub: the registry line matches the device id and key, and the file is replaced.
+        SoftwareSigner enrolSigner = new SoftwareSigner();
+        String line = Enrolment.registryLine(enrolSigner);
+        String expectedId = TelemetryPayload.deviceIdFor(enrolSigner);
+        check("enrolment line is the device id, two spaces, and the 64-hex public key",
+                line.equals(expectedId + "  " + Enrolment.hex(enrolSigner.publicKey()))
+                        && line.substring(expectedId.length() + 2).matches("[0-9a-f]{64}"));
+        File enrolDir = new File(scratchDir, "enrol");
+        Enrolment.writeRequest(enrolDir, enrolSigner);
+        File written = Enrolment.writeRequest(enrolDir, enrolSigner);
+        String body = new String(Files.readAllBytes(written.toPath()), StandardCharsets.US_ASCII);
+        check("enrolment request file holds the registry line once",
+                body.split("\n").length == 3 && body.contains("\n" + line + "\n"));
+        check("no temporary enrolment file is left behind",
+                !new File(enrolDir, Enrolment.REQUEST_FILE_NAME + ".tmp").exists());
 
         failures += OfflineLogCheck.run(scratchDir);
         failures += UtpCheck.run(signer, scratchDir);

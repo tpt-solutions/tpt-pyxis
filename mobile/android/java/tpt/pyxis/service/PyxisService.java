@@ -21,6 +21,7 @@ import tpt.pyxis.log.OfflineLog;
 import tpt.pyxis.sensor.MockGnssSource;
 import tpt.pyxis.sensor.MockImuSource;
 import tpt.pyxis.sign.DeviceSigner;
+import tpt.pyxis.sign.Enrolment;
 import tpt.pyxis.sign.KeystoreSigner;
 import tpt.pyxis.sign.TelemetryPayload;
 
@@ -45,6 +46,7 @@ public final class PyxisService extends Service {
     static final long PERIOD_MS = 1000L;
     /** Offline buffer directory, under the app's private files directory. */
     static final String BUFFER_DIR = "telemetry";
+    static final String ENROLMENT_DIR = "enrolment";
 
     /** Inject a bad fix every 10th sample, so the rejection path runs during a short test. */
     private static final int SPOOF_EVERY = 10;
@@ -140,10 +142,21 @@ public final class PyxisService extends Service {
             KeystoreSigner signer = KeystoreSigner.loadOrCreate(getFilesDir());
             String id = TelemetryPayload.deviceIdFor(signer);
             Log.i(TAG, "device id " + id);
+            writeEnrolmentRequest(signer);
             return new Signing(signer, id);
         } catch (Exception e) {
             Log.e(TAG, "device key unavailable; fixes will not be signed or stored", e);
             return null;
+        }
+    }
+
+    /** Writes the enrolment request for an operator. A failure is logged and does not stop signing. */
+    private void writeEnrolmentRequest(DeviceSigner signer) {
+        try {
+            File file = Enrolment.writeRequest(new File(getFilesDir(), ENROLMENT_DIR), signer);
+            Log.i(TAG, "enrolment request written to " + file.getPath());
+        } catch (Exception e) {
+            Log.w(TAG, "enrolment request not written", e);
         }
     }
 
