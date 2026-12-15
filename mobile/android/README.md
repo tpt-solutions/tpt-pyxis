@@ -11,14 +11,14 @@ the QF_LRA rules, and buffers the accepted ones in an offline log. It is Phase 0
 | JNI bridge (`native/pyxis_jni.c`) | Built for arm64-v8a, armeabi-v7a, x86, x86_64 (ABI 3) | Links with `-Werror`. x86_64 runs on an Android 35 emulator. The others are not run. |
 | Java wrapper (`java/tpt/pyxis/Pyxis.java`) | Done | Host JVM and emulator |
 | Validator (`java/tpt/pyxis/Validator.java`) | Done | Host JVM |
-| Mock GNSS source (`java/tpt/pyxis/sensor/MockGnssSource.java`) | Done (GNSS only) | Host JVM and emulator |
+| Mock GNSS source (`java/tpt/pyxis/sensor/MockGnssSource.java`, `MockTrack.java`) | Done. Speed follows a 10 to 25 m/s profile. | Host JVM and emulator |
 | Offline log (`java/tpt/pyxis/log/OfflineLog.java`) | Done. Same on-disk format as the broker. | Host JVM, cross-checked both ways against the broker's `log.rs`. Emulator. |
 | Signed UTP payloads (`java/tpt/pyxis/sign/TelemetryPayload.java`) | Done. Canonical UTP, Ed25519 signed by pyxis-core over JNI. | Host JVM, Rust verifies a Java-signed payload, emulator |
 | Foreground service (`java/tpt/pyxis/service/PyxisService.java`) | Done. Buffers signed UTP payloads. | Emulator: in foreground, logs, notification, buffers fixes |
 | Battery exemption request (`java/tpt/pyxis/service/BatteryExemption.java`) | Request flow done | Emulator: dialog opens. Exemption not checked as granted. |
 | Demo app (`test/device/`) | Done, test only | Emulator |
 | Gradle module | Not started | |
-| Mock IMU | Not started. Acceleration is always 0. | |
+| Mock IMU (`java/tpt/pyxis/sensor/MockImuSource.java`) | Done. One noise-free reading per second, fused into each fix. Real IMU bias and noise not modelled. | Host JVM. Emulator run passes; acceleration is checked on the host only. |
 | Offline sync, compression, and retention | Not started. `pyxis-compress` is not wired in. | |
 | Device key (`java/tpt/pyxis/sign/KeystoreSigner.java`) | Partly done. The Ed25519 seed is wrapped by an AES-GCM key in the Android Keystore. Enrolment is not done. | Host JVM and emulator. See the notes on the key design. |
 

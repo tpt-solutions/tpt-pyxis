@@ -66,7 +66,7 @@ Replacements for Apache-2.0 items:
 - [ ] Android: Java wrapper using the platform API only (no Kotlin runtime, no AndroidX). Gradle module, build, and test on an emulator. *Wrapper runs on an Android 35 emulator through the hand-built APK. Still open: the Gradle module, and the Gradle build of the app.*
 - [x] Android: background foreground-service with a persistent notification (platform `android.app` APIs) *`PyxisService`, location-type foreground service, runs the mock fix stream through the checks once a second. Verified on an Android 35 emulator (`scripts/run-device-check.sh`): in the foreground, logs samples, rejects the injected jump, notification posted.*
 - [ ] Android: battery optimisation handling (exemption request flow, Doze behaviour notes) *Exemption request flow written (`BatteryExemption`), and the demo shows the system dialog. Not done: Doze behaviour notes, and a check that the exemption is granted.*
-- [ ] Android: mock GNSS and IMU source feeding the core *GNSS mock done (`MockGnssSource`, 10 m/s track with injected jumps). IMU not simulated yet; acceleration is always 0.*
+- [x] Android: mock GNSS and IMU source feeding the core *`MockGnssSource` (speed profile 10 to 25 m/s, with injected jumps) and `MockImuSource` (longitudinal acceleration from the same `MockTrack` profile) feed the validator; the service fuses them per fix. Host checks cover the fused path.*
 - [ ] iOS: Swift wrapper calling the C header through a module map. Apple frameworks only, no SwiftPM third-party packages.
 - [ ] iOS: background location and motion handling, with the required entitlements
 - [ ] iOS: mock GNSS and IMU source feeding the core
