@@ -1,0 +1,22 @@
+[package]
+name = "pyxis-core"
+description = "tpt-pyxis core: NMEA/UBX parsing, geodesy, sensor fusion, QF_LRA checks, UTP codec"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# Ed25519 signing and verification of UTP payloads (adds ed25519-dalek).
+sign = ["dep:ed25519-dalek"]
+# C ABI for the mobile SDK (see mobile/include/pyxis.h).
+ffi = []
+
+[dependencies]
+libm = "0.2"
+ed25519-dalek = { version = "3", default-features = false, optional = true }
+
+[dev-dependencies]
+pyxis-testkit = { path = "../pyxis-testkit" }
