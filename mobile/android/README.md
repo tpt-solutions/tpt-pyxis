@@ -21,6 +21,7 @@ the QF_LRA rules, and buffers the accepted ones in an offline log. It is Phase 0
 | Mock IMU (`java/tpt/pyxis/sensor/MockImuSource.java`) | Done. One noise-free reading per second, fused into each fix. Real IMU bias and noise not modelled. | Host JVM. Emulator run passes; acceleration is checked on the host only. |
 | Offline sync, compression, and retention | Not started. `pyxis-compress` is not wired in. | |
 | Device key (`java/tpt/pyxis/sign/KeystoreSigner.java`) | Partly done. The Ed25519 seed is wrapped by an AES-GCM key in the Android Keystore. Enrolment is not done. | Host JVM and emulator. See the notes on the key design. |
+| Enrolment stub (`java/tpt/pyxis/sign/Enrolment.java`) | Done as a stub. The service writes the registry line for an operator to copy into the ingest registry. No enrolment API. | Host JVM, the Rust registry loader reads the file (`pyxis-ingest` registry module, included directly), emulator |
 
 ## Layout
 
@@ -104,6 +105,7 @@ script also prints a PASS or FAIL line for each of its own assertions.
   memory during each signature. Rooted devices and memory inspection are not covered. Keystore
   Ed25519 would remove this, and should replace it when the platform supports it. Accepted
   for now (owner decision, 2026-12-16).
+- **Enrolment.** In Phase 0 the enrolment request is a file. The service writes `files/enrolment/enrolment-request.txt` at start-up, holding the registry line (device id and public key). An operator copies that line into the ingest registry (`devices.txt`). Nothing is sent to a server, and the device is trusted only after that copy. The enrolment API is Phase 0.4 work.
 - **Minimum API.** `minSdk` is 24 (the AES-GCM wrapping key needs API 23+ and the service
   needs 24+ for the notification APIs in use). Accepted (owner decision, 2026-12-16).
 
