@@ -46,13 +46,13 @@ docker volume create pyxis-tls
 # Registry and TLS files go in named volumes, owner-writable only (see below).
 docker run --rm --user root -v pyxis-registry:/etc/pyxis --entrypoint sh pyxis-ingest \
   -c 'touch /etc/pyxis/devices.txt && chmod 644 /etc/pyxis/devices.txt'
-# Copy cert.pem and key.pem into pyxis-tls at /etc/pyxis/tls the same way, as root.
+# Copy cert.pem and key.pem into pyxis-tls at /etc/pyxis-tls the same way, as root.
 
 docker run -d --name pyxis-ingest \
   -p 127.0.0.1:8443:8443 \
   -v pyxis-data:/var/lib/pyxis/data \
   -v pyxis-registry:/etc/pyxis:ro \
-  -v pyxis-tls:/etc/pyxis/tls:ro \
+  -v pyxis-tls:/etc/pyxis-tls:ro \
   pyxis-ingest
 ```
 
@@ -63,8 +63,11 @@ group or others. Docker Desktop on Windows and macOS shows bind-mounted files as
 bind-mounted registry is always refused there. The check is not loosened for this. On a Linux
 host, a bind mount with a 644 file works.
 
-**Status:** the image was smoke-tested before TLS was added (health check and registry refusal
-passed). The TLS build and the new build context are not yet built or run.
+**Status:** the TLS image was built from the repository root and smoke-tested on Docker Desktop
+(2026-12-16). `/healthz` over HTTPS returned 200 as uid 10001 with TLS 1.3. Plain HTTP to the port
+got a TLS alert, not a response. A registry with mode 666 exited 2. Starting without `--cert` and
+`--key` exited 2. The TLS files are mounted at `/etc/pyxis-tls`, not under `/etc/pyxis`: a nested
+mount under the read-only registry mount fails at start-up.
 
 **Health check.** `/healthz` is served on 8443 over TLS. A health check is not set in the image;
 add one in the orchestrator. Probes must use HTTPS and trust the certificate.
