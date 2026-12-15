@@ -469,6 +469,31 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_copies_of_one_message_are_published_once() {
+        use std::sync::Arc;
+        let p = Arc::new(pipeline(MemSink::default()));
+        let text = signed_text(1_000, -36.8485, 174.7633, 0.0);
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let p = Arc::clone(&p);
+                let text = text.clone();
+                std::thread::spawn(move || p.process(&text))
+            })
+            .collect();
+        let verdicts: Vec<Verdict> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let accepted = verdicts
+            .iter()
+            .filter(|v| matches!(v, Verdict::Accepted { .. }))
+            .count();
+        assert_eq!(accepted, 1, "{verdicts:?}");
+        assert!(verdicts.iter().all(|v| matches!(
+            v,
+            Verdict::Accepted { .. } | Verdict::Rejected(Reject::Duplicate)
+        )));
+        assert_eq!(lock(&p.sink.items).len(), 1);
+    }
+
+    #[test]
     fn verdict_json_shape() {
         assert_eq!(
             Verdict::Accepted { offset: 7 }.to_json(),

@@ -50,6 +50,14 @@ Every message was accepted in every run (0 rejected).
   Batching would need durability and delivery decoupled (a pending queue drained in order), and
   the pipeline would also need to release its lock before the append. The change was not worth
   that at this size, so it was reverted.
+- **Per-device pipeline lock tried and reverted (2026-12-16, S6).** Each device got its own lock,
+  held through the check and the publish, with the dedup window under a separate short lock. Run
+  alternately, three times each, 16 clients x 1000 messages on the same machine: with `fsync` on,
+  old 1 905, 1 108 and 1 201 msg/s against new 1 098, 1 243 and 1 397 msg/s. With `fsync` off, old
+  8 842, 10 016 and 8 317 against new 9 117, 8 848 and 8 146. Neither difference is clear of the
+  noise. The broker's log lock is held across the fsync, so the pipeline lock was not the limit.
+  The change was reverted. It would only pay off after the broker stops holding its log lock
+  across the fsync.
 - **Measurement noise.** The same commit measured 1 903 and then 3 822 msg/s with 16 clients,
   and 52 366 msg/s with `fsync` off on a run where the doc above recorded about 10 700. Treat
   single runs as indicative only. Compare changes with several runs back to back, on the same
