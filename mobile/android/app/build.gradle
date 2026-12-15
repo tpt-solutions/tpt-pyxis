@@ -1,0 +1,77 @@
+// Copyright (c) 2026 TPT Solutions
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// On-device check app: the bridge checks (CheckActivity), the offline-log and signing checks,
+// and the demo that runs PyxisService. Sources and manifest stay in test/.
+
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'tpt.pyxis.check'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'tpt.pyxis.check'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '0.1'
+    }
+
+    ndkVersion "27.1.12297006"
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    sourceSets {
+        main {
+            manifest.srcFile '../test/device/AndroidManifest.xml'
+            java.srcDirs = ['../test/device', '../test/tpt']
+        }
+    }
+}
+
+dependencies {
+    implementation project(':sdk')
+}
+
+// Host check: the bridge checks on the desktop JVM, through the Windows DLL built by
+// scripts/build-host-check.bat. Windows only, because the DLL is built with MSVC. Output goes to
+// build/host (the same place the script uses).
+def hostShim = tasks.register("buildHostShim", Exec) {
+    description "Builds the Rust shim for the Windows host (x86_64-pc-windows-msvc)"
+    workingDir rootProject.file("rust")
+    inputs.dir("../rust/src")
+    commandLine "cargo", "build", "--release", "--target", "x86_64-pc-windows-msvc"
+}
+
+def hostDll = tasks.register("buildHostDll", Exec) {
+    description "Builds the Windows bridge DLL for the host JVM check"
+    dependsOn hostShim
+    workingDir rootProject.projectDir
+    inputs.dir("../native")
+    inputs.dir("../rust/target/x86_64-pc-windows-msvc/release")
+    outputs.dir("../build/host")
+    commandLine "cmd", "/c", "scripts\\build-host-check.bat"
+}
+
+tasks.register('hostCheck', JavaExec) {
+    description 'Runs tpt.pyxis.PyxisHostCheck on the desktop JVM (Windows)'
+    group 'verification'
+    dependsOn hostDll, ':sdk:compileDebugJavaWithJavac', 'compileDebugJavaWithJavac'
+    classpath = files(
+            project(':sdk').layout.buildDirectory.dir('intermediates/javac/debug/compileDebugJavaWithJavac/classes'),
+            layout.buildDirectory.dir('intermediates/javac/debug/compileDebugJavaWithJavac/classes'))
+    mainClass = 'tpt.pyxis.PyxisHostCheck'
+    systemProperty 'java.library.path', rootProject.file('build/host').absolutePath
+}

@@ -1,0 +1,25 @@
+// Copyright (c) 2026 TPT Solutions
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// Gradle build for the Android SDK (sdk/) and its on-device check app (app/).
+// Build tooling only: nothing here ships in the SDK (todo O3). The Java sources stay in java/
+// and test/, and the native library is built by scripts/build-jni.sh.
+
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'pyxis-android'
+include ':sdk', ':app'

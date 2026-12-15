@@ -1,0 +1,55 @@
+// Copyright (c) 2026 TPT Solutions
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//
+// The SDK as an Android library. Java sources come from ../java (not copied). The native
+// library is built per ABI by scripts/build-jni.sh into build/generated/jniLibs.
+
+plugins {
+    id 'com.android.library'
+}
+
+def pyxisAbis = (project.findProperty('pyxis.abis') ?: 'x86_64').split(',').collect { it.trim() }
+def bashPath = project.findProperty('pyxis.bash') ?: 'bash'
+def jniOut = layout.buildDirectory.dir('generated/jniLibs')
+
+android {
+    namespace 'tpt.pyxis'
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 24
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+
+    ndkVersion "27.1.12297006"
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs = ['../java']
+            jniLibs.srcDirs = [jniOut]
+        }
+    }
+}
+
+// One Exec task per ABI, run before packaging. Paths are relative to mobile/android, which is
+// the working directory for scripts/build-jni.sh.
+def jniTasks = pyxisAbis.collect { abi ->
+    tasks.register("buildJni_${abi}", Exec) {
+        workingDir rootProject.projectDir
+        commandLine bashPath, 'scripts/build-jni.sh', abi, "sdk/build/generated/jniLibs"
+        inputs.dir('../native')
+        inputs.dir('../rust/src')
+        inputs.file('../rust/Cargo.toml')
+        inputs.dir('../../include')
+        outputs.dir(jniOut.map { it.dir("lib/${abi}") })
+    }
+}
+
+tasks.matching { it.name.startsWith('merge') && it.name.endsWith('JniLibFolders') }.configureEach {
+    dependsOn jniTasks
+}
