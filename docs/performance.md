@@ -40,8 +40,21 @@ Every message was accepted in every run (0 rejected).
   10 700 msg/s. The single-client gap (1 480 against 2 852 msg/s) implies an `fsync` costs about
   0.3 ms on this disk. That is inferred from the throughput difference, not measured directly.
 - **The pipeline lock is not the bottleneck yet.** Throughput with `fsync` off scales with clients,
-  so the single lock (decision D7) has headroom at this size.
+  so the single lock (decision D7) has headroom at this size. Note that the lock is held across
+  the broker append, so with `fsync` on the pipeline already serialises publishes.
+- **Group commit was tried and reverted (2026-12-16).** A leader/follower group sync with
+  delivery kept in offset order did not batch: 16 threads publishing straight to the broker
+  caused 4 633 fsyncs for 4 800 records, and only 180 publishers ever waited behind a sync in
+  progress. The cause is the ordering rule. A publish cannot return until its predecessor has
+  delivered, so each thread's next append waits behind a delivery, and syncs rarely overlap.
+  Batching would need durability and delivery decoupled (a pending queue drained in order), and
+  the pipeline would also need to release its lock before the append. The change was not worth
+  that at this size, so it was reverted.
+- **Measurement noise.** The same commit measured 1 903 and then 3 822 msg/s with 16 clients,
+  and 52 366 msg/s with `fsync` off on a run where the doc above recorded about 10 700. Treat
+  single runs as indicative only. Compare changes with several runs back to back, on the same
+  disk and load.
 - **Targets.** The spec does not set a throughput or latency target. Maintainers should set one
   before the Phase 4 load test, and state whether it means `fsync` on or off. For durable ingest,
   the choice is between group commit (batching fsync across concurrent appends) and a weaker
-  durability setting. Group commit is not implemented.
+  durability setting. Group commit is not implemented; see the attempt above.
