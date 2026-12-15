@@ -82,7 +82,7 @@ Replacements for Apache-2.0 items:
 - [x] `pyxis-broker`: unit tests for crash recovery (truncated segment, partial write) and replay
 - [x] `pyxis-ingest`: custom RFC 6455 WebSocket server on std::net. Includes the SHA-1 and Base64 needed for the handshake, each with test vectors from the RFC.
 - [x] `pyxis-ingest`: request limits (frame size, connection count, handshake timeout) to resist resource exhaustion
-- [ ] Deployment: TLS on the `pyxis-ingest` WebSocket and broker TCP front ends, served by rustls with the `tpt-crypto` provider (see O4). No nginx or other proxy layer. *Ingest done (2026-12-16): `--cert`/`--key`, TLS 1.2 and 1.3, refuses to start without TLS unless `--plain`. Broker TCP TLS not done. Provider is unaudited, so private network only until the audit.*
+- [ ] Deployment: TLS on the `pyxis-ingest` WebSocket and broker TCP front ends, served by rustls with the `tpt-crypto` provider (see O4). No nginx or other proxy layer. *Ingest and broker TCP done (2026-12-16): `--cert`/`--key`, TLS 1.2 and 1.3, refuses to start without TLS unless `--plain`. Provider is unaudited; the owner accepted that risk on 2026-12-16 (audit skipped), so keep it on a private network.*
 - [x] `pyxis-ingest`: verify the Ed25519 signature against the enrolled device key registry
 - [x] `pyxis-ingest`: run `pyxis-core` QF_LRA constraints on every payload. Reject with a reason code.
 - [x] `pyxis-ingest`: publish accepted payloads to the broker topic `telemetry.validated`
@@ -102,9 +102,9 @@ Replacements for Apache-2.0 items:
 ## Phase 1: Production Hardening
 
 - [ ] Add a server-side TLS 1.3 (and 1.2) provider to `tpt-crypto-rustls`. Today it is client-only (O4).
-- [ ] TLS hardening for the ingest and broker front ends: TLS 1.2 minimum, certificate renewal process, HSTS on the HTTP upgrade path *TLS 1.2 minimum done for ingest. HSTS, renewal and broker front end not done.*
+- [ ] TLS hardening for the ingest and broker front ends: TLS 1.2 minimum, certificate renewal process, HSTS on the HTTP upgrade path *TLS 1.2 minimum done for ingest. HSTS and certificate renewal not done. Broker TCP TLS is done.*
 - [ ] Record the TLS dependency chain (rustls, the tpt-crypto provider, and their transitive deps) in `docs/licensing.md`
-- [ ] External audit of `tpt-crypto` and `tpt-crypto-rustls` before any production traffic. Both READMEs say they are unaudited reference code.
+- [ ] External audit of `tpt-crypto` and `tpt-crypto-rustls`. **Skipped by owner decision (2026-12-16):** TLS is used in production without it, as an accepted risk. Both READMEs say they are unaudited reference code.
 - [ ] Write our own `deny.toml`, stricter than the tpt-crypto one. That file allows Apache-2.0 alone, which our policy forbids.
 - [ ] Mobile offline sync: buffer, compress, validate during outages, sync on reconnect
 - [x] Log compression for offline buffers (custom, zero-dependency)  *Done as `pyxis-compress` (LZ77, CRC-checked, bounded output). Not yet wired into the mobile offline buffer, which is not started.*

@@ -123,12 +123,14 @@ not finished.
   disk alert and a retention or archive policy before production.
 - Back up the broker directory and the registry file together. Revoked keys stay in the registry,
   so keep it under version control or in the backup.
-- The log is `telemetry.validated`, the only topic. Consumers read it with the broker API, and
-  the broker TCP front end needs its own token (S1). The ingest binary does not start that front end.
+- The log is `telemetry.validated`, the only topic. Consumers read it with the broker API. The
+  broker TCP front end needs its own token (S1) and should run over TLS (`spawn_server_with`). The
+  ingest binary does not start that front end.
 
 ## Known gaps
 
-- The TLS provider is not audited (S2). Run it on a private network until it is.
+- The TLS provider is not audited (S2). The owner has accepted this risk for production (decision
+  of 2026-12-16, see `docs/licensing.md`). Keep ingest and the broker front end on a private network.
 - RSA server certificates are refused, because tpt-crypto cannot sign with RSA.
 - `/metrics` and `/healthz` are unauthenticated (S7).
 - Device key generation and storage are on the device side, and not started (Phase 1).

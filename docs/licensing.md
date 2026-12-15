@@ -14,7 +14,7 @@ Last checked: 2026-12-15. Checked with `cargo deny` against `Cargo.lock` (all fe
 | `sha2` | 0.11.3 | MIT OR Apache-2.0 | via ed25519-dalek | Accepted under the MIT clause (O1). This is the Ed25519 hash. Custom SHA-512 is not needed. |
 | `digest`, `crypto-common`, `block-buffer`, `hybrid-array`, `typenum`, `generic-array`, `signature`, `subtle`, `cpufeatures`, `cfg-if`, `libc`, `fiat-crypto` | various | MIT, MIT OR Apache-2.0, or BSD | via ed25519-dalek / sha2 | Accepted. Each passes through an allowed alternative. `fiat-crypto` is "MIT OR Apache-2.0 OR BSD-1-Clause" and passes through MIT. |
 
-pyxis-broker, pyxis-ingest and pyxis-testkit have no external runtime dependencies beyond the above.
+pyxis-broker and pyxis-ingest take their TLS stack from the TLS section below. pyxis-testkit has no external runtime dependencies.
 
 ## Build-time only (proc macros)
 
@@ -94,6 +94,13 @@ in `docs/tpt-crypto-requirements.md`:
 TLS dependency chain for `pyxis-ingest`: `rustls` 0.23 (default features off, so no ring or
 aws-lc), `tpt-crypto-rustls` (git dependency pinned to `05f822a`, the tip of its pushed `master`), and through it `tpt-crypto` crates (git), `rsa` 0.10
 (verification only), `sha2` 0.11, `getrandom`. All pass `cargo deny` under this policy.
+
+`pyxis-broker` has the same TLS dependencies, because its TCP front end can run over TLS. `pyxis-ingest` reaches them through `pyxis-broker::tls`.
+
+**Audit skipped (owner decision, 2026-12-16).** The external audit of `tpt-crypto` and
+`tpt-crypto-rustls` is not being done. The project owner has decided to use the TLS stack in
+production anyway. This is an accepted risk, not a finding that the code is safe. The
+`tpt-crypto` README says its code is reference material only.
 
 Dev-only dependencies of `tpt-crypto-rustls` (`rustls-rustcrypto` and its older advisories) are
 not in pyxis's graph, because dependencies of dependencies do not pull in their dev-dependencies.
