@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (c) 2026 TPT Solutions
+  SPDX-License-Identifier: MIT OR Apache-2.0
+
+  Demo and on-device test manifest. Built by hand with aapt2 (no Gradle).
+  The package name is a test placeholder.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="tpt.pyxis.check">
+
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <application
+        android:label="PyxisCheck"
+        android:extractNativeLibs="true"
+        android:hasCode="true">
+
+        <activity
+            android:name="tpt.pyxis.demo.DemoActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Bridge check, started from the shell by scripts/run-device-check.sh. -->
+        <activity
+            android:name="tpt.pyxis.check.CheckActivity"
+            android:exported="true" />
+
+        <service
+            android:name="tpt.pyxis.service.PyxisService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+    </application>
+
+</manifest>
