@@ -49,7 +49,16 @@ echo "== foreground service"
 "$ADB" shell input keyevent KEYCODE_HOME
 sleep 2
 "$ADB" shell am start -W -n "$PKG/tpt.pyxis.demo.DemoActivity" >/dev/null
-sleep "$SECONDS_TO_RUN"
+# Wait for at least the requested time and two summaries (ten samples, so the injected jump has
+# happened). A cold emulator can be slow to start the worker, so allow up to 90 s more.
+START_TS=$(date +%s)
+while :; do
+    N=$("$ADB" logcat -d -s PyxisService:V | tr -d "\r" | grep -c "sample [0-9]*: accepted")
+    ELAPSED=$(( $(date +%s) - START_TS ))
+    { [ "$N" -ge 2 ] && [ "$ELAPSED" -ge "$SECONDS_TO_RUN" ]; } && break
+    [ "$ELAPSED" -ge $(( SECONDS_TO_RUN + 90 )) ] && break
+    sleep 2
+done
 
 SVC="$("$ADB" shell dumpsys activity services "$PKG" | tr -d '\r')"
 echo "$SVC" | grep -q "isForeground=true" && pass "service is in the foreground" || fail "service is in the foreground"

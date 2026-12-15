@@ -55,12 +55,12 @@ count_summaries() {
 echo "== not exempt, awake"
 "$ADB" logcat -c
 "$ADB" shell am start -W -n "$PKG/tpt.pyxis.demo.DemoActivity" >/dev/null
-sleep 8
-"$ADB" logcat -d -s PyxisDemo:I | tr -d '\r' | grep -q "battery exempt: false" \
-    && pass "app reports it is not battery-exempt by default" \
-    || fail "app reports it is not battery-exempt by default"
+for _ in $(seq 1 45); do [ "$(count_summaries)" -ge 1 ] && break; sleep 2; done
 AWAKE=$(count_summaries)
 [ "$AWAKE" -ge 1 ] && pass "service logs summaries while awake ($AWAKE)" || fail "service logs summaries while awake (got $AWAKE)"
+"$ADB" logcat -d -s PyxisDemo:I | tr -d "\r" | grep -q "battery exempt: false" \
+    && pass "app reports it is not battery-exempt by default" \
+    || fail "app reports it is not battery-exempt by default"
 
 echo "== deep idle (forced)"
 "$ADB" shell dumpsys deviceidle force-idle deep >/dev/null
