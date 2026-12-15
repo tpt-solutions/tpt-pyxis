@@ -36,6 +36,9 @@ firmware/target/
 .env.*
 *.pem
 *.key
+# Test-only TLS fixtures (not secrets) are tracked; see each fixtures/README.md
+!crates/*/tests/fixtures/*.pem
+!crates/*/tests/fixtures/*.key
 *.p12
 *.pfx
 *.jks
