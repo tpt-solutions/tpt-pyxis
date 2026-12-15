@@ -1,0 +1,26 @@
+# Copyright (c) 2026 TPT Solutions
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# Android build shim. pyxis-core is no_std, so a static library for an Android target needs
+# std to supply its panic handler. This crate is built on its own, not as part of the main
+# workspace (see the empty [workspace] table below). It is linked into libpyxis_jni.so by the
+# NDK clang together with native/pyxis_jni.c.
+[package]
+name = "pyxis-android"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+pyxis-core = { path = "../../../crates/pyxis-core", features = ["ffi"] }
+
+[profile.release]
+debug = false
+panic = "abort"
+
+# Standalone: do not join the parent workspace.
+[workspace]
