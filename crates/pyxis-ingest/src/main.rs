@@ -4,11 +4,13 @@
 //!
 //! ```text
 //! pyxis-ingest --cert FILE --key FILE [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
+//!              [--idle-timeout SECS] [--max-per-address N]
 //! pyxis-ingest --plain [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
 //! ```
 //!
-//! Defaults: listen on 127.0.0.1:8443 (plain WebSocket; TLS is pending, see docs/decisions),
-//! broker in ./data/broker, registry in ./devices.txt, dedup window 100000.
+//! Defaults: listen on 127.0.0.1:8443 over TLS (`--plain` turns TLS off), broker in
+//! ./data/broker, registry in ./devices.txt, dedup window 100000, idle timeout 120 s, and at most
+//! 8 connections per address.
 //! Timestamps more than five minutes from server time are rejected (CLOCK_SKEW).
 
 use pyxis_broker::broker::Broker;
@@ -30,9 +32,12 @@ struct Args {
     cert: Option<PathBuf>,
     key: Option<PathBuf>,
     plain: bool,
+    idle_timeout_secs: u64,
+    max_per_address: usize,
 }
 
 fn parse_args() -> Result<Args, String> {
+    let defaults = ServerConfig::default();
     let mut args = Args {
         listen: "127.0.0.1:8443".into(),
         broker: PathBuf::from("data/broker"),
@@ -41,6 +46,8 @@ fn parse_args() -> Result<Args, String> {
         cert: None,
         key: None,
         plain: false,
+        idle_timeout_secs: defaults.idle_timeout.as_secs(),
+        max_per_address: defaults.max_per_address,
     };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
@@ -61,6 +68,18 @@ fn parse_args() -> Result<Args, String> {
                 args.dedup = value
                     .parse()
                     .map_err(|_| "--dedup must be a number".to_string())?
+            }
+            "--idle-timeout" => {
+                args.idle_timeout_secs =
+                    value.parse().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                        "--idle-timeout must be a whole number of seconds, at least 1".to_string()
+                    })?
+            }
+            "--max-per-address" => {
+                args.max_per_address =
+                    value.parse().ok().filter(|&n| n >= 1).ok_or_else(|| {
+                        "--max-per-address must be a number, at least 1".to_string()
+                    })?
             }
             other => return Err(std::format!("unknown flag {other}")),
         }
@@ -140,7 +159,12 @@ fn main() -> ExitCode {
         args.listen,
         if tls.is_some() { "TLS" } else { "plain" }
     );
-    match server::serve_with(listener, pipeline, ServerConfig::default(), tls) {
+    let server_cfg = ServerConfig {
+        idle_timeout: std::time::Duration::from_secs(args.idle_timeout_secs),
+        max_per_address: args.max_per_address,
+        ..ServerConfig::default()
+    };
+    match server::serve_with(listener, pipeline, server_cfg, tls) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("pyxis-ingest: {e}");

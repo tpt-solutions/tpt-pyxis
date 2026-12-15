@@ -8,6 +8,7 @@ the provider has not been audited (S2). Run it on a private network until the au
 
 ```text
 pyxis-ingest [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
+             [--idle-timeout SECS] [--max-per-address N]
 ```
 
 | Flag | Default | Notes |
@@ -17,6 +18,8 @@ pyxis-ingest [--listen ADDR] [--broker DIR] [--registry FILE] [--dedup N]
 | `--listen` | `127.0.0.1:8443` | Serves WebSocket, `/healthz` and `/metrics` on the same port. |
 | `--broker` | `data/broker` | Directory for the durable log. Created if missing. |
 | `--registry` | `devices.txt` | Enrolled device keys. Must not be writable by group or other users (Unix). |
+| `--idle-timeout` | `120` | Seconds a connection may stay silent before it is closed (S5). Lower it only once device reporting intervals are known. Must be at least 1. |
+| `--max-per-address` | `8` | Simultaneous connections allowed from one IP address (S5). Must be at least 1. Raise it if many devices share one NAT address. |
 | `--dedup` | `100000` | Recent `(device, timestamp)` pairs remembered for duplicate detection. |
 
 Start-up order: check TLS flags and load the key (exit 2), open the registry (exit 2), open the broker (exit 1), restore state
@@ -135,7 +138,7 @@ not finished.
 - The TLS provider is not audited (S2). The owner has accepted this risk for production (decision
   of 2026-12-16, see `docs/licensing.md`). Keep ingest and the broker front end on a private network.
 - RSA server certificates are refused, because tpt-crypto cannot sign with RSA.
-- `/metrics` and `/healthz` are unauthenticated (S7).
+- `/metrics` and `/healthz` are unauthenticated (S7). Accepted by decision: keep the port private.
 - Device key generation and storage are on the device side, and not started (Phase 1).
 - Throughput is fsync-bound: about 2 000 msg/s with `fsync` on on the measured disk (see
   [performance](performance.md)). Group commit was tried and reverted.
