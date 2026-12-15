@@ -1,0 +1,378 @@
+// Copyright (c) 2026 TPT Solutions
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Validation pipeline for one UTP message.
+//!
+//! Order of checks (first failure wins):
+//! 1. size and syntax (`utp::decode`);
+//! 2. device is enrolled (registry);
+//! 3. Ed25519 signature over the canonical encoding (`verify_strict`);
+//! 4. duplicate `(device_id, timestamp_utc)` within the dedup window;
+//! 5. QF_LRA: single-sample bounds and the transition from the device's last accepted sample;
+//! 6. publish the original text to `telemetry.validated`.
+//!
+//! Only accepted messages are published. The payload is published as received,
+//! so downstream consumers can re-verify the signature.
+//!
+//! **Concurrency.** One mutex guards the per-device state, the dedup window, and
+//! the publish. That keeps publish order consistent per device, at the cost of
+//! serialising all devices. Sharding by device is the planned fix if the load test shows contention.
+
+use crate::registry::Registry;
+use pyxis_core::qf_lra::{self, Reason, Sample};
+use pyxis_core::sign;
+use pyxis_core::utp;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Mutex, MutexGuard};
+
+/// Topic on which accepted payloads are published.
+pub const TOPIC_VALIDATED: &str = "telemetry.validated";
+
+/// Where accepted payloads go. Implemented for the broker.
+pub trait Sink: Send + Sync {
+    /// Append `payload` to `topic`. Returns the offset.
+    fn publish(&self, topic: &str, payload: &[u8]) -> Result<u64, std::string::String>;
+}
+
+impl<T: Sink + ?Sized> Sink for std::sync::Arc<T> {
+    fn publish(&self, topic: &str, payload: &[u8]) -> Result<u64, std::string::String> {
+        (**self).publish(topic, payload)
+    }
+}
+
+impl Sink for pyxis_broker::broker::Broker {
+    fn publish(&self, topic: &str, payload: &[u8]) -> Result<u64, std::string::String> {
+        pyxis_broker::broker::Broker::publish(self, topic, payload).map_err(|e| std::format!("{e}"))
+    }
+}
+
+/// Why a message was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reject {
+    /// Syntax, size or schema error.
+    Malformed,
+    /// The device is not in the registry.
+    UnknownDevice,
+    /// The signature does not verify.
+    BadSignature,
+    /// The same (device, timestamp) was already accepted.
+    Duplicate,
+    /// A QF_LRA constraint failed.
+    Qf(Reason),
+    /// The sink failed. Retry is safe.
+    Storage,
+}
+
+impl Reject {
+    /// Stable code sent to the client.
+    pub fn code(self) -> &'static str {
+        match self {
+            Reject::Malformed => "MALFORMED",
+            Reject::UnknownDevice => "UNKNOWN_DEVICE",
+            Reject::BadSignature => "BAD_SIGNATURE",
+            Reject::Duplicate => "DUPLICATE",
+            Reject::Qf(r) => r.as_str(),
+            Reject::Storage => "STORAGE",
+        }
+    }
+}
+
+/// Outcome for one message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Published at this offset.
+    Accepted {
+        /// Offset in `telemetry.validated`.
+        offset: u64,
+    },
+    /// Not published.
+    Rejected(Reject),
+}
+
+impl Verdict {
+    /// The JSON reply sent back to the device.
+    pub fn to_json(self) -> std::string::String {
+        match self {
+            Verdict::Accepted { offset } => {
+                std::format!("{{\"status\":\"accepted\",\"offset\":{offset}}}")
+            }
+            Verdict::Rejected(r) => {
+                std::format!("{{\"status\":\"rejected\",\"reason\":\"{}\"}}", r.code())
+            }
+        }
+    }
+}
+
+/// Bounded set of recently accepted `(device_id, timestamp)` pairs.
+#[derive(Debug)]
+struct Dedup {
+    seen: HashSet<(std::string::String, i64)>,
+    order: VecDeque<(std::string::String, i64)>,
+    cap: usize,
+}
+
+impl Dedup {
+    fn new(cap: usize) -> Self {
+        Dedup {
+            seen: HashSet::new(),
+            order: VecDeque::new(),
+            cap: cap.max(1),
+        }
+    }
+
+    fn contains(&self, device: &str, ts: i64) -> bool {
+        self.seen.contains(&(device.to_string(), ts))
+    }
+
+    fn insert(&mut self, device: &str, ts: i64) {
+        let key = (device.to_string(), ts);
+        if self.seen.insert(key.clone()) {
+            self.order.push_back(key);
+            while self.order.len() > self.cap {
+                if let Some(old) = self.order.pop_front() {
+                    self.seen.remove(&old);
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+struct State {
+    last: HashMap<std::string::String, Sample>,
+    dedup: Dedup,
+}
+
+/// The pipeline. Share it across connections with `Arc`.
+pub struct Pipeline<S: Sink> {
+    registry: Registry,
+    limits: qf_lra::Limits,
+    sink: S,
+    state: Mutex<State>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl<S: Sink> Pipeline<S> {
+    /// Build a pipeline. `dedup_window` is the number of recent (device, timestamp) pairs remembered.
+    pub fn new(registry: Registry, limits: qf_lra::Limits, sink: S, dedup_window: usize) -> Self {
+        Pipeline {
+            registry,
+            limits,
+            sink,
+            state: Mutex::new(State {
+                last: HashMap::new(),
+                dedup: Dedup::new(dedup_window),
+            }),
+        }
+    }
+
+    /// Run the pipeline on one UTP text message.
+    pub fn process(&self, text: &str) -> Verdict {
+        match self.check_and_publish(text) {
+            Ok(offset) => Verdict::Accepted { offset },
+            Err(r) => Verdict::Rejected(r),
+        }
+    }
+
+    fn check_and_publish(&self, text: &str) -> Result<u64, Reject> {
+        let msg = utp::decode(text).map_err(|_| Reject::Malformed)?;
+        let public = self
+            .registry
+            .get(msg.device_id)
+            .ok_or(Reject::UnknownDevice)?;
+        let sig: [u8; sign::SIGNATURE_LEN] =
+            sign::hex_decode(msg.signature).ok_or(Reject::BadSignature)?;
+
+        let mut canonical = [0u8; utp::MAX_INPUT_LEN];
+        let n = utp::encode(&msg, false, &mut canonical).map_err(|_| Reject::Malformed)?;
+        if !sign::verify(public, &canonical[..n], &sig) {
+            return Err(Reject::BadSignature);
+        }
+
+        let sample = Sample {
+            timestamp_ms: msg.timestamp_utc,
+            lat: msg.position.lat,
+            lon: msg.position.lon,
+            alt_m: msg.position.alt_m,
+            speed_ms: msg.kinematics.speed_ms,
+            accel_ms2: msg.kinematics.accel_ms2,
+        };
+
+        let mut st = lock(&self.state);
+        if st.dedup.contains(msg.device_id, msg.timestamp_utc) {
+            return Err(Reject::Duplicate);
+        }
+        let prev = st.last.get(msg.device_id).copied();
+        match qf_lra::check(prev.as_ref(), &sample, &self.limits) {
+            Reason::Accepted => {}
+            r => return Err(Reject::Qf(r)),
+        }
+        let offset = self
+            .sink
+            .publish(TOPIC_VALIDATED, text.as_bytes())
+            .map_err(|_| Reject::Storage)?;
+        st.dedup.insert(msg.device_id, msg.timestamp_utc);
+        st.last.insert(msg.device_id.to_string(), sample);
+        Ok(offset)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pyxis_core::sign::{public_key, sign as sign_bytes};
+    use pyxis_core::utp::{DeviceType, Kinematics, Position, Utp, Validation};
+
+    #[derive(Default)]
+    struct MemSink {
+        items: Mutex<Vec<std::string::String>>,
+        fail: bool,
+    }
+
+    impl Sink for MemSink {
+        fn publish(&self, topic: &str, payload: &[u8]) -> Result<u64, std::string::String> {
+            assert_eq!(topic, TOPIC_VALIDATED);
+            if self.fail {
+                return Err("disk full".into());
+            }
+            let mut v = lock(&self.items);
+            v.push(std::string::String::from_utf8(payload.to_vec()).unwrap());
+            Ok(v.len() as u64 - 1)
+        }
+    }
+
+    const SECRET: [u8; 32] = [42; 32];
+    const DEV: &str = "dev-1";
+
+    fn registry() -> Registry {
+        let hex: std::string::String = public_key(&SECRET)
+            .iter()
+            .map(|b| std::format!("{b:02x}"))
+            .collect();
+        Registry::parse(&std::format!("{DEV} {hex}")).unwrap()
+    }
+
+    /// Build a signed UTP text the way a device would.
+    fn signed_text(ts: i64, lat: f64, lon: f64, speed: f64) -> std::string::String {
+        let base = Utp {
+            device_id: DEV,
+            device_type: DeviceType::MobileAndroid,
+            timestamp_utc: ts,
+            position: Position {
+                lat,
+                lon,
+                alt_m: 10.0,
+                hdop: 0.9,
+            },
+            kinematics: Kinematics {
+                speed_ms: speed,
+                heading_deg: 90.0,
+                accel_ms2: 0.0,
+            },
+            validation: Validation {
+                qf_lra_passed: true,
+                spoofing_risk_score: 0.0,
+            },
+            signature: "",
+        };
+        let mut buf = [0u8; utp::MAX_INPUT_LEN];
+        let n = utp::encode(&base, false, &mut buf).unwrap();
+        let sig = sign_bytes(&SECRET, &buf[..n]);
+        let mut hex = [0u8; 128];
+        sign::hex_encode(&sig, &mut hex).unwrap();
+        let sig_hex = std::str::from_utf8(&hex).unwrap();
+        let signed = Utp {
+            signature: sig_hex,
+            ..base
+        };
+        let n = utp::encode(&signed, true, &mut buf).unwrap();
+        std::string::String::from_utf8(buf[..n].to_vec()).unwrap()
+    }
+
+    fn pipeline(sink: MemSink) -> Pipeline<MemSink> {
+        Pipeline::new(registry(), qf_lra::DEFAULT_LIMITS, sink, 1000)
+    }
+
+    #[test]
+    fn accepts_valid_signed_message_and_publishes_as_received() {
+        let p = pipeline(MemSink::default());
+        let t = signed_text(1_000, -36.8485, 174.7633, 0.0);
+        assert_eq!(p.process(&t), Verdict::Accepted { offset: 0 });
+        assert_eq!(lock(&p.sink.items)[0], t);
+    }
+
+    #[test]
+    fn rejects_unknown_device_bad_signature_duplicates_and_motion() {
+        let p = pipeline(MemSink::default());
+        let good = signed_text(1_000, -36.8485, 174.7633, 0.0);
+
+        let unknown = good.replace(DEV, "dev-9");
+        assert_eq!(
+            p.process(&unknown),
+            Verdict::Rejected(Reject::UnknownDevice)
+        );
+
+        let tampered = good.replace("\"lat\":-36.8485000", "\"lat\":-36.8486000");
+        assert_eq!(
+            p.process(&tampered),
+            Verdict::Rejected(Reject::BadSignature)
+        );
+
+        assert_eq!(p.process("{not json"), Verdict::Rejected(Reject::Malformed));
+
+        assert!(matches!(p.process(&good), Verdict::Accepted { .. }));
+        assert_eq!(p.process(&good), Verdict::Rejected(Reject::Duplicate));
+
+        // Five kilometres in one second: implied speed far above the limit.
+        let teleport = signed_text(2_000, -36.8485, 174.8100, 0.0);
+        assert_eq!(
+            p.process(&teleport),
+            Verdict::Rejected(Reject::Qf(Reason::ImpliedSpeed))
+        );
+    }
+
+    #[test]
+    fn storage_failure_is_reported_and_not_remembered() {
+        let p = pipeline(MemSink {
+            items: Mutex::new(vec![]),
+            fail: true,
+        });
+        let t = signed_text(1_000, 0.0, 0.0, 0.0);
+        assert_eq!(p.process(&t), Verdict::Rejected(Reject::Storage));
+        // Not recorded as seen, so a retry after recovery is not a duplicate.
+        assert!(!lock(&p.state).dedup.contains(DEV, 1_000));
+    }
+
+    #[test]
+    fn verdict_json_shape() {
+        assert_eq!(
+            Verdict::Accepted { offset: 7 }.to_json(),
+            "{\"status\":\"accepted\",\"offset\":7}"
+        );
+        assert_eq!(
+            Verdict::Rejected(Reject::Qf(Reason::Speed)).to_json(),
+            "{\"status\":\"rejected\",\"reason\":\"SPEED\"}"
+        );
+    }
+
+    #[test]
+    fn dedup_window_evicts_oldest() {
+        let mut d = Dedup::new(2);
+        d.insert("a", 1);
+        d.insert("a", 2);
+        d.insert("a", 3);
+        assert!(!d.contains("a", 1));
+        assert!(d.contains("a", 2) && d.contains("a", 3));
+    }
+
+    #[test]
+    fn steady_track_is_accepted_in_order() {
+        let p = pipeline(MemSink::default());
+        for ts in 0..20i64 {
+            let t = signed_text(ts * 1000, -36.85, 174.76, 0.0);
+            assert_eq!(p.process(&t), Verdict::Accepted { offset: ts as u64 });
+        }
+    }
+}

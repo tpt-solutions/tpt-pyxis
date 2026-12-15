@@ -1,0 +1,15 @@
+[package]
+name = "pyxis-ingest"
+description = "tpt-pyxis ingestion service: RFC 6455 WebSocket front end, validation, publish to broker"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+pyxis-core = { path = "../pyxis-core", features = ["sign"] }
+pyxis-broker = { path = "../pyxis-broker" }
+
+[dev-dependencies]
+pyxis-testkit = { path = "../pyxis-testkit" }
