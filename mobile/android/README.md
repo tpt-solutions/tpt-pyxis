@@ -8,7 +8,7 @@ the QF_LRA rules, and buffers the accepted ones in an offline log. It is Phase 0
 
 | Piece | State | Verified by |
 |---|---|---|
-| JNI bridge (`native/pyxis_jni.c`) | Built for arm64-v8a, armeabi-v7a, x86, x86_64 (ABI 3) | Links with `-Werror`. x86_64 runs on an Android 35 emulator. The others are not run. |
+| JNI bridge (`native/pyxis_jni.c`) | Built for arm64-v8a, armeabi-v7a, x86, x86_64 (ABI 3). All four run the device checks. | Links with `-Werror`. On emulators: x86_64 (API 35, native), x86 (API 30, native), armeabi-v7a (API 30, translated), arm64-v8a (API 35, translated). No real ARM device has been run. |
 | Java wrapper (`java/tpt/pyxis/Pyxis.java`) | Done | Host JVM and emulator |
 | Validator (`java/tpt/pyxis/Validator.java`) | Done | Host JVM |
 | Mock GNSS source (`java/tpt/pyxis/sensor/MockGnssSource.java`, `MockTrack.java`) | Done. Speed follows a 10 to 25 m/s profile. | Host JVM and emulator |
@@ -78,7 +78,19 @@ scripts/run-device-check.sh x86_64 15
 scripts/doze-check.sh x86_64 30
 ```
 
-ABIs for the native library are set by `pyxis.abis` in `gradle.properties` (x86_64 only for now).
+ABIs for the native library are set by `pyxis.abis` in `gradle.properties` (x86_64 by default). To build one ABI on its own, clear `sdk/build/generated/jniLibs` and pass `-Ppyxis.abis=<abi>`: the APK then holds only that library, which is how the per-ABI runs below were made.
+
+Device runs per ABI (each: `run-device-check.sh` and `doze-check.sh`, with `PYXIS_APK` set to that APK):
+
+| ABI | Emulator image | Native or translated | Result |
+|---|---|---|---|
+| x86_64 | `system-images;android-35;google_apis_playstore;x86_64` | native | pass |
+| arm64-v8a | same image | translated (x86 host) | pass |
+| x86 | `system-images;android-30;google_apis;x86` | native | pass |
+| armeabi-v7a | same API 30 x86 image | translated (x86 host) | pass |
+
+The API 30 image is needed for x86 and armeabi-v7a: the API 35 image lists only x86_64 and arm64-v8a.
+The API 30 AVD (`pyxis_x86`) needs the same `image.sysdir.1` absolute-path fix as `pyxis_test`. Real ARM hardware has not been tested.
 The device scripts reinstall the app when the signing key differs, which clears its data.
 
 Both checks print one PASS or FAIL line per check and exit non-zero on any failure. The device
