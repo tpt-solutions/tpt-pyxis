@@ -62,17 +62,17 @@ Replacements for Apache-2.0 items:
 
 ### 0.3 Mobile SDK Prototype
 - [x] C ABI layer for `pyxis-core`: a hand-written header (`pyxis.h`) and a `#[no_mangle] extern "C"` API. A CI test checks the header matches the Rust symbols.
-- [ ] Android: JNI bridge written by hand in `mobile/android/native`, built with the NDK
-- [ ] Android: Java wrapper using the platform API only (no Kotlin runtime, no AndroidX). Gradle module, build, and test on an emulator.
-- [ ] Android: background foreground-service with a persistent notification (platform `android.app` APIs)
-- [ ] Android: battery optimisation handling (exemption request flow, Doze behaviour notes)
-- [ ] Android: mock GNSS and IMU source feeding the core
+- [x] Android: JNI bridge written by hand in `mobile/android/native`, built with the NDK *Built with NDK 27.1 for arm64-v8a, armeabi-v7a, x86 and x86_64 (`-Wall -Wextra -Werror`). The x86_64 build passes the 13 bridge checks on an Android 35 emulator (`scripts/build-device-check.sh`). arm64 is linked but not run.*
+- [ ] Android: Java wrapper using the platform API only (no Kotlin runtime, no AndroidX). Gradle module, build, and test on an emulator. *Wrapper runs on an Android 35 emulator through the hand-built APK. Still open: the Gradle module, and the Gradle build of the app.*
+- [x] Android: background foreground-service with a persistent notification (platform `android.app` APIs) *`PyxisService`, location-type foreground service, runs the mock fix stream through the checks once a second. Verified on an Android 35 emulator (`scripts/run-device-check.sh`): in the foreground, logs samples, rejects the injected jump, notification posted.*
+- [ ] Android: battery optimisation handling (exemption request flow, Doze behaviour notes) *Exemption request flow written (`BatteryExemption`), and the demo shows the system dialog. Not done: Doze behaviour notes, and a check that the exemption is granted.*
+- [ ] Android: mock GNSS and IMU source feeding the core *GNSS mock done (`MockGnssSource`, 10 m/s track with injected jumps). IMU not simulated yet; acceleration is always 0.*
 - [ ] iOS: Swift wrapper calling the C header through a module map. Apple frameworks only, no SwiftPM third-party packages.
 - [ ] iOS: background location and motion handling, with the required entitlements
 - [ ] iOS: mock GNSS and IMU source feeding the core
-- [ ] Both platforms: write a signed JSON UTP payload from the mock source
-- [ ] Both platforms: local append-only log for offline buffering (basic, no sync yet). Reuse the broker's log format where practical.
-- [ ] Device key generation and secure storage (Android Keystore, iOS Keychain). Enrolment stub.
+- [ ] Both platforms: write a signed JSON UTP payload from the mock source *Android done: `TelemetryPayload` builds canonical UTP, signed by pyxis-core over JNI (ABI 3), and the service buffers these. Rust verifies a Java-signed payload. iOS not started.*
+- [ ] Both platforms: local append-only log for offline buffering (basic, no sync yet). Reuse the broker's log format where practical. *Android done: `OfflineLog` uses the broker's on-disk format and reads and writes its files, cross-checked both ways against `log.rs` on the host. The service buffers accepted fixes as signed UTP payloads. iOS not started.*
+- [ ] Device key generation and secure storage (Android Keystore, iOS Keychain). Enrolment stub. *Android: the Ed25519 seed is wrapped by an AES-GCM key held in the Keystore, because the emulator (API 35) has no Ed25519 Keystore keys. This deviates from "keys in Keystore". Accepted for now by the owner (2026-12-16), to be replaced by Keystore Ed25519 when the platform supports it (see mobile/android/README.md). Enrolment not done. iOS not started.*
 
 ### 0.4 Ingestion Service and Internal Broker
 - [x] `pyxis-broker`: append-only log per topic, with segment files, CRC per record, and fsync policy
