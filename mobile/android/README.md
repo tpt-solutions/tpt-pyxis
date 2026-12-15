@@ -15,7 +15,7 @@ the QF_LRA rules, and buffers the accepted ones in an offline log. It is Phase 0
 | Offline log (`java/tpt/pyxis/log/OfflineLog.java`) | Done. Same on-disk format as the broker. | Host JVM, cross-checked both ways against the broker's `log.rs`. Emulator. |
 | Signed UTP payloads (`java/tpt/pyxis/sign/TelemetryPayload.java`) | Done. Canonical UTP, Ed25519 signed by pyxis-core over JNI. | Host JVM, Rust verifies a Java-signed payload, emulator |
 | Foreground service (`java/tpt/pyxis/service/PyxisService.java`) | Done. Buffers signed UTP payloads. | Emulator: in foreground, logs, notification, buffers fixes |
-| Battery exemption request (`java/tpt/pyxis/service/BatteryExemption.java`) | Request flow done | Emulator: dialog opens. Exemption not checked as granted. |
+| Battery exemption (`java/tpt/pyxis/service/BatteryExemption.java`) | Done: request flow, and a check that the exemption is granted. Doze notes below. | Emulator (API 35): forced deep idle, whitelist check (`scripts/doze-check.sh`). Not on a real device. |
 | Demo app (`test/device/`) | Done, test only | Emulator |
 | Gradle module | Not started | |
 | Mock IMU (`java/tpt/pyxis/sensor/MockImuSource.java`) | Done. One noise-free reading per second, fused into each fix. Real IMU bias and noise not modelled. | Host JVM. Emulator run passes; acceleration is checked on the host only. |
@@ -59,6 +59,9 @@ scripts/build-device-check.sh x86_64
 
 # On a running emulator or device: install, run the bridge checks, run the service for 15 s
 scripts/run-device-check.sh x86_64 15
+
+# On the same device: Doze and battery-exemption checks (forces deep idle for 30 s)
+scripts/doze-check.sh x86_64 30
 ```
 
 Host checks run on the desktop JVM through a Windows DLL of the same bridge:
@@ -103,6 +106,43 @@ script also prints a PASS or FAIL line for each of its own assertions.
   for now (owner decision, 2026-12-16).
 - **Minimum API.** `minSdk` is 24 (the AES-GCM wrapping key needs API 23+ and the service
   needs 24+ for the notification APIs in use). Accepted (owner decision, 2026-12-16).
+
+## Doze and battery optimisation
+
+What the platform does, from the Android developer page on Doze and App Standby (checked
+2026-12-16):
+
+- Doze applies when a device is unplugged, stationary, and its screen is off for a while. It
+  suspends network access, ignores wake locks, and defers ordinary alarms and jobs to
+  maintenance windows. Alarms set with `setAlarmClock()` still fire.
+- App Standby defers background network for apps the user has not used recently. A process in
+  the foreground, including a foreground service, is not treated as idle.
+- The battery-optimisation exemption lets an app use the network and hold partial wake locks
+  during Doze and App Standby. Ordinary `AlarmManager` alarms still do not fire for exempt apps.
+
+What the SDK does about it:
+
+- The telemetry loop is a thread that sleeps for one second. It uses no alarms, jobs, or
+  WorkManager, and it runs inside a location foreground service. The foreground service is what
+  keeps the loop running, so the exemption is not needed for sampling. It matters for network
+  upload, which is Phase 1 and not built.
+- `scripts/doze-check.sh` forces deep idle on the emulator and checks that the device enters
+  it, that the service keeps logging summaries during it (5 in 30 seconds on the last run),
+  that the app reports it is not exempt by default, and that it reports it is exempt once it is
+  on the whitelist. The whitelist entry is removed on exit.
+
+Not verified, and why it matters:
+
+- **Real devices.** Only the x86_64 emulator at API 35 has been run. OEM battery managers add
+  their own restrictions beyond stock Doze.
+- **GNSS in Doze.** The Android page does not say whether location is limited in Doze. The
+  emulator run uses the mock track, so it says nothing about a real receiver. A field test with
+  a real GNSS receiver in deep idle is needed before relying on the service.
+- **Google Play policy.** The same page says Google Play prohibits apps from asking for a direct
+  exemption from Doze and App Standby unless the app's core function is adversely affected by
+  them. Telemetry is not obviously one of those cases. `BatteryExemption` uses the direct
+  request dialog, so a store release needs a decision first: justify the request, or send the
+  user to the battery-optimisation settings screen instead.
 
 ## Constraints
 
