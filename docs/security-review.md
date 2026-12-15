@@ -14,7 +14,7 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
 | S2 | Transport | No TLS. Signed payloads are not confidential, and an attacker on path can drop or delay them. | High on untrusted networks | Deferred (decision D10). |
 | S3 | Replay | Dedup is a bounded window of (device, timestamp). A message signed earlier and replayed after the window has moved on is accepted if its motion checks pass. | Medium | Open. Needs a freshness check on timestamps. |
 | S4 | Timestamps | The first sample for a device has no motion check, so any timestamp is accepted. A far-future or far-past timestamp is stored as is. | Medium | Open. Needs a clock-skew bound against server time. |
-| S5 | DoS | 64 connections, each up to 120 s idle, with no per-address limit. One host can hold all slots. | Medium | Open. Needs a per-address limit. |
+| S5 | DoS | 64 connections, each up to 120 s idle, with no per-address limit. One host can hold all slots. | Medium | Fixed: at most 8 connections per address by default (`max_per_address`). Refusals are drained, so the 503 is delivered. |
 | S6 | DoS | One pipeline mutex is held during the broker append, which fsyncs on every message by default. A slow disk stalls all devices. | Low to medium | Known (decision D7). Group commit or sharding is open. |
 | S7 | Info | `/healthz` and `/metrics` are unauthenticated on the ingest listener. They reveal volumes and rejection reasons, not secrets. | Low | Accepted for now. Keep the listener private. |
 | S8 | Keys | Device secret keys are not handled here. Enrolment is a text file with public keys only. There is no enrolment API and no check of file permissions. | Medium | Open. Enrolment service is a Phase 1 item. |
@@ -57,8 +57,8 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
 2. **S2.** TLS on the ingest WebSocket. Blocked on the Phase 1 TLS work and the audit.
 3. **S3 and S4.** Add a timestamp window against server time (for example ±5 minutes, with the
    device clock offset reported), and reject samples outside it. Keep dedup for the window.
-4. **S5.** Limit connections per source address, and shorten idle timeout for devices that report
-   on a fixed schedule.
+4. **S5.** Done (per-address limit). Still open: a shorter idle timeout for devices that report on a
+   fixed schedule, and a decision on the per-address default.
 
 ## Notes
 

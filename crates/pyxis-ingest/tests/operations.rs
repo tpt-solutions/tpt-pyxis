@@ -175,3 +175,42 @@ fn unknown_path_without_upgrade_is_refused() {
     let addr = start(&registry, "nopath");
     assert!(http_get(addr, "/nope").starts_with("HTTP/1.1 400"));
 }
+
+#[test]
+fn one_address_cannot_hold_every_connection() {
+    // Idle WebSockets from loopback fill the per-address limit; the next one is refused with 503.
+    let registry = format!("{DEV} {}", hex(&public_key(&OLD)));
+    let reg = Registry::parse(&registry).unwrap();
+    let dir = std::env::temp_dir().join(format!("pyxis-ops-peraddr-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let broker = Arc::new(Broker::open(&dir, LogConfig::default()).unwrap());
+    let pipeline = Arc::new(Pipeline::new(reg, DEFAULT_LIMITS, broker, 100));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let cfg = ServerConfig {
+        max_per_address: 2,
+        ..ServerConfig::default()
+    };
+    server::spawn(listener, Arc::clone(&pipeline), cfg).unwrap();
+
+    let mut held = Vec::new();
+    for _ in 0..2 {
+        let mut s = TcpStream::connect(addr).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.write_all(format!("GET /ingest HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: {KEY}\r\n\r\n").as_bytes()).unwrap();
+        let mut b = [0u8; 12];
+        s.read_exact(&mut b).unwrap();
+        assert_eq!(&b, b"HTTP/1.1 101");
+        held.push(s);
+    }
+    let third = http_get(addr, "/healthz");
+    assert!(third.starts_with("HTTP/1.1 503"), "{third}");
+    assert_eq!(
+        pipeline
+            .metrics()
+            .connections_refused
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    drop(held);
+}

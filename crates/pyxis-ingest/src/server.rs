@@ -19,10 +19,12 @@
 
 use crate::pipeline::{Pipeline, Sink};
 use crate::ws::{self, Limits, Message, WsError};
+use std::collections::HashMap;
 use std::io::{self, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -31,6 +33,8 @@ use std::time::Duration;
 pub struct ServerConfig {
     /// Simultaneous connections. Extra connections get HTTP 503.
     pub max_connections: usize,
+    /// Simultaneous connections from one source address (security review S5).
+    pub max_per_address: usize,
     /// Time allowed for the request head.
     pub handshake_timeout: Duration,
     /// Time a connection may stay silent before it is dropped.
@@ -47,6 +51,7 @@ impl Default for ServerConfig {
     fn default() -> Self {
         ServerConfig {
             max_connections: 64,
+            max_per_address: 8,
             handshake_timeout: Duration::from_secs(5),
             idle_timeout: Duration::from_secs(120),
             max_handshake_bytes: 8 * 1024,
@@ -65,6 +70,7 @@ pub fn spawn<S>(
 where
     S: Sink + 'static,
 {
+    let per_address: Arc<Mutex<HashMap<IpAddr, usize>>> = Arc::new(Mutex::new(HashMap::new()));
     Ok(thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = match stream {
@@ -72,19 +78,44 @@ where
                 Err(_) => continue,
             };
             let metrics = pipeline.metrics();
-            if metrics.connections_active.load(Ordering::SeqCst) >= cfg.max_connections {
+            let peer = stream.peer_addr().ok().map(|a| a.ip());
+            let over_total =
+                metrics.connections_active.load(Ordering::SeqCst) >= cfg.max_connections;
+            let over_address = peer.is_some_and(|ip| {
+                let map = per_address.lock().unwrap_or_else(|e| e.into_inner());
+                map.get(&ip).copied().unwrap_or(0) >= cfg.max_per_address
+            });
+            if over_total || over_address {
                 metrics.connections_refused.fetch_add(1, Ordering::SeqCst);
-                let _ = ws::write_http_error(&mut stream, 503, "Service Unavailable");
+                // Refuse on its own thread, so a slow peer cannot stall the accept loop.
+                thread::spawn(move || respond_and_close(&mut stream, 503, "Service Unavailable"));
                 continue;
             }
             metrics.connections_active.fetch_add(1, Ordering::SeqCst);
+            if let Some(ip) = peer {
+                *per_address
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entry(ip)
+                    .or_insert(0) += 1;
+            }
             let pipeline = Arc::clone(&pipeline);
+            let per_address = Arc::clone(&per_address);
             thread::spawn(move || {
                 let _ = connection(stream, &pipeline, cfg);
                 pipeline
                     .metrics()
                     .connections_active
                     .fetch_sub(1, Ordering::SeqCst);
+                if let Some(ip) = peer {
+                    let mut map = per_address.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(n) = map.get_mut(&ip) {
+                        *n -= 1;
+                        if *n == 0 {
+                            map.remove(&ip);
+                        }
+                    }
+                }
             });
         }
     }))
@@ -109,6 +140,11 @@ where
 /// can discard the close frame before the peer reads it.
 fn close_with(stream: &mut TcpStream, code: u16) {
     let _ = ws::write_frame(stream, ws::OP_CLOSE, &code.to_be_bytes());
+    half_close_and_drain(stream);
+}
+
+/// Half-close the write side, then read and discard what the peer sends for a short time.
+fn half_close_and_drain(stream: &mut TcpStream) {
     let _ = stream.shutdown(Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
     let mut sink = [0u8; 1024];
@@ -119,6 +155,12 @@ fn close_with(stream: &mut TcpStream, code: u16) {
             Ok(n) => drained += n,
         }
     }
+}
+
+/// Send an HTTP error and close without resetting the peer (see `close_with`).
+fn respond_and_close(stream: &mut TcpStream, status: u16, reason: &str) {
+    let _ = ws::write_http_error(stream, status, reason);
+    half_close_and_drain(stream);
 }
 
 fn connection<S: Sink>(
@@ -135,14 +177,16 @@ fn connection<S: Sink>(
                 .metrics()
                 .handshakes_failed
                 .fetch_add(1, Ordering::SeqCst);
-            return ws::write_http_error(&mut stream, 431, "Request Header Fields Too Large");
+            respond_and_close(&mut stream, 431, "Request Header Fields Too Large");
+            return Ok(());
         }
         Err(_) => {
             pipeline
                 .metrics()
                 .handshakes_failed
                 .fetch_add(1, Ordering::SeqCst);
-            return ws::write_http_error(&mut stream, 400, "Bad Request");
+            respond_and_close(&mut stream, 400, "Bad Request");
+            return Ok(());
         }
     };
 
@@ -170,7 +214,8 @@ fn connection<S: Sink>(
                 .metrics()
                 .handshakes_failed
                 .fetch_add(1, Ordering::SeqCst);
-            return ws::write_http_error(&mut stream, 400, "Bad Request");
+            respond_and_close(&mut stream, 400, "Bad Request");
+            return Ok(());
         }
     };
     stream.write_all(ws::handshake_response(&hs).as_bytes())?;
