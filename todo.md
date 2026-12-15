@@ -110,7 +110,7 @@ Replacements for Apache-2.0 items:
 - [x] Log compression for offline buffers (custom, zero-dependency)  *Done as `pyxis-compress` (LZ77, CRC-checked, bounded output). Not yet wired into the mobile offline buffer, which is not started.*
 - [x] Key rotation and device revocation *Rotation and revocation in the registry file. Enrolment API and key storage on devices are not done.*
 - [ ] Observability: metrics, structured logs, health endpoints for ingest and broker (custom, no external crates) *Partly done: /metrics and /healthz on the ingest listener. Structured logs and broker and consumer metrics are not done.*
-- [x] Security review of signing, enrolment, the custom WebSocket, JSON parser, and broker network front end  *Review in docs/security-review.md. Findings S1 to S9 recorded. S3, S4 and S5 are fixed; S1 and S2 remain open and must be fixed before deployment.*
+- [x] Security review of signing, enrolment, the custom WebSocket, JSON parser, and broker network front end  *Review in docs/security-review.md. Findings S1 to S9 recorded. S1, S3, S4 and S5 are fixed. S2 (TLS) remains open and must be fixed before deployment.*
 - [x] Fuzz testing: NMEA parser, UBX parser, UTP JSON decoder, WebSocket framing, broker segment reader  *Randomised property tests for every listed parser (not coverage-guided). Found and fixed one NMEA panic. cargo-fuzz is not set up.*
 - [ ] Deployment: container images and runbook
 - [ ] Documentation pass across all crates

@@ -20,6 +20,14 @@
 //! 3 payload too large, 4 internal, 5 protocol.
 //!
 //! A SUBSCRIBE connection carries no further requests. Closing the socket ends it.
+//!
+//! **Authentication (S1).** The first frame on every connection must be AUTH:
+//! `06 [token bytes, rest of frame]`. The server replies `80` if the token matches, otherwise
+//! `ff 05 authentication failed` and closes. The token is compared in constant time. A connection
+//! that has not authenticated within [`AUTH_TIMEOUT`] is closed. [`spawn_server`] refuses to start
+//! without a token of at least [`MIN_TOKEN_LEN`] bytes, so the front end cannot run open.
+//! The token is a pre-shared secret. It does not protect the traffic: run this behind TLS or on
+//! a trusted host only.
 
 use crate::broker::{Broker, Message};
 use crate::BrokerError;
@@ -28,6 +36,14 @@ use std::net::{TcpListener, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// Shortest token that `spawn_server` accepts.
+pub const MIN_TOKEN_LEN: usize = 16;
+/// How long a new connection may take to send its AUTH frame.
+pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// Largest AUTH frame accepted before authentication.
+const MAX_AUTH_FRAME: usize = 1024;
 
 /// Opcodes.
 pub const OP_PUBLISH: u8 = 0x01;
@@ -39,6 +55,8 @@ pub const OP_SUBSCRIBE: u8 = 0x03;
 pub const OP_COMMIT: u8 = 0x04;
 /// Opcodes.
 pub const OP_COMMITTED: u8 = 0x05;
+/// Opcodes. Must be the first frame on every connection.
+pub const OP_AUTH: u8 = 0x06;
 
 /// Response: success.
 pub const RESP_OK: u8 = 0x80;
@@ -57,7 +75,7 @@ pub const ERR_EXPIRED: u8 = 2;
 pub const ERR_TOO_LARGE: u8 = 3;
 /// Error code: internal failure.
 pub const ERR_INTERNAL: u8 = 4;
-/// Error code: malformed request.
+/// Error code: malformed request, or authentication failed.
 pub const ERR_PROTOCOL: u8 = 5;
 
 /// Network-layer error (client side).
@@ -211,11 +229,22 @@ fn protocol_error(msg: &str) -> Vec<u8> {
 
 /// Start the accept loop on a background thread. Each connection gets its own thread.
 /// Connections beyond `max_connections` receive an error frame and are closed.
+///
+/// `token` is the pre-shared secret every client must present (see the module docs).
+/// Returns an error, and starts nothing, if the token is shorter than [`MIN_TOKEN_LEN`].
 pub fn spawn_server(
     listener: TcpListener,
     broker: Arc<Broker>,
     cfg: ServerConfig,
+    token: &[u8],
 ) -> io::Result<JoinHandle<()>> {
+    if token.len() < MIN_TOKEN_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            std::format!("broker token must be at least {MIN_TOKEN_LEN} bytes"),
+        ));
+    }
+    let token: Arc<[u8]> = Arc::from(token);
     let active = Arc::new(AtomicUsize::new(0));
     Ok(thread::spawn(move || {
         for stream in listener.incoming() {
@@ -230,15 +259,56 @@ pub fn spawn_server(
             active.fetch_add(1, Ordering::SeqCst);
             let broker = Arc::clone(&broker);
             let active = Arc::clone(&active);
+            let token = Arc::clone(&token);
             thread::spawn(move || {
-                let _ = handle(stream, &broker, &cfg);
+                let _ = handle(stream, &broker, &cfg, &token);
                 active.fetch_sub(1, Ordering::SeqCst);
             });
         }
     }))
 }
 
-fn handle(mut s: TcpStream, broker: &Broker, cfg: &ServerConfig) -> Result<(), NetError> {
+/// Compare two byte strings without returning early on the first difference.
+/// The length is not secret; it is compared first.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Read and check the AUTH frame. Returns `false` (after telling the client, where possible)
+/// if the frame is missing, late, malformed or carries the wrong token.
+fn authenticate(s: &mut TcpStream, token: &[u8]) -> bool {
+    if s.set_read_timeout(Some(AUTH_TIMEOUT)).is_err() {
+        return false;
+    }
+    let frame = read_frame(s, MAX_AUTH_FRAME);
+    if s.set_read_timeout(None).is_err() {
+        return false;
+    }
+    let ok = match frame {
+        Ok(Some(body)) => body.first() == Some(&OP_AUTH) && constant_time_eq(&body[1..], token),
+        _ => false,
+    };
+    let reply = if ok {
+        vec![RESP_OK]
+    } else {
+        protocol_error("authentication failed")
+    };
+    let _ = write_frame(s, &reply);
+    ok
+}
+
+fn handle(
+    mut s: TcpStream,
+    broker: &Broker,
+    cfg: &ServerConfig,
+    token: &[u8],
+) -> Result<(), NetError> {
+    if !authenticate(&mut s, token) {
+        return Ok(());
+    }
     loop {
         let body = match read_frame(&mut s, cfg.max_frame)? {
             Some(b) => b,
@@ -362,12 +432,18 @@ pub struct Client {
 }
 
 impl Client {
-    /// Connect with the default frame limit.
-    pub fn connect<A: ToSocketAddrs>(addr: A) -> Result<Client, NetError> {
-        Ok(Client {
-            stream: TcpStream::connect(addr)?,
-            max_frame: ServerConfig::default().max_frame,
-        })
+    /// Connect and authenticate with the pre-shared `token`, using the default frame limit.
+    /// Fails with `NetError::Remote` (code `ERR_PROTOCOL`) if the server refuses the token.
+    pub fn connect<A: ToSocketAddrs>(addr: A, token: &[u8]) -> Result<Client, NetError> {
+        let mut stream = TcpStream::connect(addr)?;
+        let max_frame = ServerConfig::default().max_frame;
+        let mut req = vec![OP_AUTH];
+        req.extend_from_slice(token);
+        write_frame(&mut stream, &req)?;
+        let resp =
+            read_frame(&mut stream, max_frame)?.ok_or(NetError::Protocol("connection closed"))?;
+        check_ok(resp)?;
+        Ok(Client { stream, max_frame })
     }
 
     fn request(&mut self, body: &[u8]) -> Result<Vec<u8>, NetError> {

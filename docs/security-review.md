@@ -10,7 +10,7 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
 
 | ID | Area | Finding | Severity | Status |
 |---|---|---|---|---|
-| S1 | Broker TCP | The TCP front end has no authentication. Anyone who can reach it can publish to `telemetry.validated` and skip ingest validation. | High if run | Not started by the ingest binary. Must be fixed before the broker front end is exposed. |
+| S1 | Broker TCP | The TCP front end has no authentication. Anyone who can reach it can publish to `telemetry.validated` and skip ingest validation. | High if run | Fixed: the first frame must be AUTH with a pre-shared token (constant-time check, 5 s timeout). `spawn_server` refuses tokens under 16 bytes. Still needs TLS (S2) before it crosses an untrusted network. |
 | S2 | Transport | No TLS. Signed payloads are not confidential, and an attacker on path can drop or delay them. | High on untrusted networks | Deferred (decision D10). |
 | S3 | Replay | Dedup is a bounded window of (device, timestamp). A message signed earlier and replayed after the window has moved on is accepted if its motion checks pass. | Medium | Fixed. Timestamps outside ±5 minutes of server time are rejected with `CLOCK_SKEW`. |
 | S4 | Timestamps | The first sample for a device has no motion check, so any timestamp is accepted. A far-future or far-past timestamp is stored as is. | Medium | Fixed by the same clock-skew window as S3. |
@@ -51,9 +51,10 @@ Severity is for the Phase 0 deployment shape: ingest on a private network, plain
 
 ## Required before deployment
 
-1. **S1.** Do not expose `pyxis_broker::net` outside a trusted host. Before enabling it, add
-   authentication (per-client shared key or certificate) and make it read-only for consumers if
-   that is the intent.
+1. **S1.** Done: AUTH with a pre-shared token is required on every connection, and the server
+   refuses to start without a token of at least 16 bytes. The token is one secret shared by all
+   clients, not per client. Per-client keys, and a read-only mode for consumers, are not done. Do
+   not expose `pyxis_broker::net` on an untrusted network until S2 (TLS) is in place.
 2. **S2.** TLS on the ingest WebSocket. Blocked on the Phase 1 TLS work and the audit.
 3. **S3 and S4.** Done. `Pipeline::with_time_window` rejects timestamps more than 5 minutes from
    server time (`DEFAULT_MAX_SKEW_MS`, enabled by the binary, `CLOCK_SKEW` verdict). The library
