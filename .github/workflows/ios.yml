@@ -1,0 +1,41 @@
+# CI for the iOS SDK (mobile/ios, todo 0.3). Runs on macOS because the xcframework and the Swift
+# package need Xcode. Runs only when the iOS SDK, the shared C header, or pyxis-core change, since
+# macOS minutes cost more than Linux ones. Can also be started by hand from the Actions tab.
+name: ios
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "mobile/ios/**"
+      - "mobile/include/**"
+      - "crates/pyxis-core/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "mobile/ios/**"
+      - "mobile/include/**"
+      - "crates/pyxis-core/**"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  swift:
+    runs-on: macos-14
+    defaults:
+      run:
+        working-directory: mobile/ios
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin
+      - name: Build the Rust library and xcframework
+        run: scripts/build-ios-lib.sh
+      - name: Build the Swift package
+        run: swift build
+      - name: Test the Swift package
+        run: swift test
