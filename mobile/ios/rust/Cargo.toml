@@ -1,0 +1,27 @@
+# Copyright (c) 2026 TPT Solutions
+# SPDX-License-Identifier: MIT OR Apache-2.0
+#
+# iOS build shim. pyxis-core is no_std, so a static library for an Apple target needs std to supply
+# its panic handler. This crate is built on its own, outside the main workspace (see the empty
+# [workspace] table below), and the static library is linked into the iOS app through the Swift
+# package's CPyxis module. Development tooling only (todo O3).
+[package]
+name = "pyxis-ios"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "pyxis_ios"
+crate-type = ["staticlib"]
+
+[dependencies]
+pyxis-core = { path = "../../../crates/pyxis-core", features = ["ffi"] }
+
+[profile.release]
+debug = false
+panic = "abort"
+
+# Standalone: do not join the parent workspace.
+[workspace]
