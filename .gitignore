@@ -21,6 +21,7 @@ mobile/android/.idea/
 # iOS / Xcode build output
 mobile/ios/build/
 mobile/ios/DerivedData/
+mobile/ios/.build/
 *.xcuserstate
 *.xcworkspace/xcuserdata/
 *.xcodeproj/xcuserdata/
