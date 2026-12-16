@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // UNVERIFIED: not compiled yet.
 import Foundation
+
+#if canImport(Security)
 import Security
+#endif
 
 /// Keeps the device's 32-byte Ed25519 seed in the Keychain.
 ///
@@ -17,10 +20,12 @@ public enum DeviceKeyStore {
 
     public enum Failure: Error, Equatable {
         case randomFailed
-        case keychain(OSStatus)
+        case keychain(Int32)
         case badSeed
+        case unsupportedPlatform
     }
 
+#if canImport(Security)
     /// The seed, creating and storing one on first use.
     public static func loadOrCreate() throws -> [UInt8] {
         if let seed = try load() {
@@ -48,7 +53,7 @@ public enum DeviceKeyStore {
             return nil
         }
         guard status == errSecSuccess else {
-            throw Failure.keychain(status)
+            throw Failure.keychain(Int32(status))
         }
         guard let data = item as? Data, data.count == seedBytes else {
             throw Failure.badSeed
@@ -66,7 +71,13 @@ public enum DeviceKeyStore {
         ]
         let status = SecItemAdd(attributes as CFDictionary, nil)
         guard status == errSecSuccess else {
-            throw Failure.keychain(status)
+            throw Failure.keychain(Int32(status))
         }
     }
+#else
+    /// Only Apple platforms have a Keychain. Other platforms build this file for cross-checks.
+    public static func loadOrCreate() throws -> [UInt8] {
+        throw Failure.unsupportedPlatform
+    }
+#endif
 }

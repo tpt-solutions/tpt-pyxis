@@ -1,8 +1,11 @@
 // Copyright (c) 2026 TPT Solutions
 // SPDX-License-Identifier: MIT OR Apache-2.0
 // UNVERIFIED: not compiled yet.
-import CryptoKit
 import Foundation
+
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 
 /// The device's signing identity: the Keychain seed, its public key, and a stable device id.
 public struct DeviceIdentity {
@@ -11,8 +14,13 @@ public struct DeviceIdentity {
 
     /// "ios-" and 24 lowercase hex characters of SHA-256(public key). Changes only with the key.
     public var deviceId: String {
+#if canImport(CryptoKit)
         let digest = SHA256.hash(data: publicKey)
         return "ios-" + digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+#else
+        // Only Apple platforms derive the id. Other platforms build the SDK for cross-checks only.
+        fatalError("deviceId needs CryptoKit")
+#endif
     }
 
     public static func loadOrCreate() throws -> DeviceIdentity {
