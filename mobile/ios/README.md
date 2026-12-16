@@ -20,7 +20,7 @@ device.
 | Device key (`DeviceKeyStore.swift`, `DeviceIdentity.swift`) | Written. Seed in the Keychain, `ThisDeviceOnly`. Signing through pyxis-core. | Not compiled. Keychain not exercised on a device. |
 | Signed UTP payloads and enrolment file | Written, same format as Android. Device ids start `ios-`. | Not compiled. |
 | xcframework (`scripts/build-ios-lib.sh`) | Written. Needs macOS. | Not run. |
-| Offline log | Not started. | |
+| Offline log (`Sources/PyxisSDK/OfflineLog.swift`) | Written. Same segment format as Android and the broker. Torn-tail recovery and refusal of earlier damage. Unit tests written. | Not compiled. |
 | Core Location and Core Motion sources | Not started. | |
 | Background modes and entitlements | Not started. | |
 | Xcode app and simulator test | Not started. | |
@@ -38,10 +38,15 @@ Sources/PyxisSDK/
   MockImuSource.swift               acceleration readings on the same time base
   DeviceKeyStore.swift              Ed25519 seed in the Keychain
   DeviceIdentity.swift              identity, TelemetryPayload, Enrolment
-Tests/PyxisSDKTests/                XCTest, mirrors the Android host checks
+  OfflineLog.swift                  append-only log in the broker format
+Tests/PyxisSDKTests/                XCTest, mirrors the Android host checks (including the log)
 rust/                               iOS static library shim (outside the main workspace)
 scripts/build-ios-lib.sh            macOS only: builds build/PyxisCore.xcframework
 ```
+
+## Toolchain on Windows
+
+A Swift 6.4.4 toolchain was installed with WinGet (`Swift.Toolchain`) for a Windows cross-check of the portable code. The install has no standard library for the Windows target (no `Swift.swiftmodule` under the toolchain or platform folders), so `swiftc` cannot compile anything yet. The cross-check program for the log is ready but has not run.
 
 ## How to build (on a Mac)
 
